@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "CapyPilot - 实时语音网页副驾驶",
+  "name": "CapyPilot",
   "version": "1.0.0",
-  "description": "面向 Chrome / Edge 的实时语音网页副驾驶：Gemini Live 双向实时语音流、原生随时打断、混合 DOM + 按需视觉感知与站点路径记忆。",
+  "description": "Chrome / Edge 侧边栏 AI 浏览器代理：支持 Gemini Live 实时语音流、混合 DOM + 按需视觉感知与站点记忆。",
   "permissions": [
     "sidePanel",
     "activeTab",
@@ -17,7 +17,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "打开 CapyPilot 侧边栏",
+    "default_title": "CapyPilot",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

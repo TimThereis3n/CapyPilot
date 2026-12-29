@@ -2,7 +2,7 @@
 
 # CapyPilot
 
-**A zero-build, neo-comic Side Panel browser automation copilot for Chrome & Edge**  
+**A zero-build, neo-comic Side Panel AI browser agent for Chrome & Edge**  
 Real-time bidirectional voice streaming (Gemini Live) · Hybrid DOM + On-Demand Vision · Per-Site Path Memory
 
 English | [简体中文](README.zh-CN.md)

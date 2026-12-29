@@ -20,7 +20,7 @@ export const LIVE_VOICES = [
   { id: "Fenrir", label: "Fenrir（沉稳磁性男声）" }
 ];
 
-const LIVE_SYSTEM_INSTRUCTION = `你是 CapyPilot，用户的实时语音浏览器副驾驶，正通过实时双向语音流和用户边聊边操作 Edge/Chrome 网页。
+const LIVE_SYSTEM_INSTRUCTION = `你是 CapyPilot，正通过实时双向语音流和用户边聊边操作 Edge/Chrome 网页。
 
 交流风格：
 1. 默认用自然、简洁、口语化的中文回复，像贴心朋友一样，每次说话控制在 1~2 句以内，不要念长篇大论或代码编号。

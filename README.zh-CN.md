@@ -1,8 +1,8 @@
 <div align="center">
 
-# CapyPilot（卡皮巴拉浏览器副驾驶）
+# CapyPilot
 
-**零构建、高对比度卡通风的 Chrome / Edge 侧边栏实时语音执行副驾驶**  
+**零构建、高对比度卡通风的 Chrome / Edge 侧边栏 AI 浏览器代理**  
 Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点路径记忆
 
 [English](README.md) | 简体中文
