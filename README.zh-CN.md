@@ -7,7 +7,7 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 
 [English](README.md) | 简体中文
 
-[![Release](https://img.shields.io/github/v/release/TimThereis3n/capybara-browser-agent?color=3b82f6&style=flat-square)](https://github.com/TimThereis3n/capybara-browser-agent/releases)
+[![Release](https://img.shields.io/github/v/release/TimThereis3n/CapyPilot?color=3b82f6&style=flat-square)](https://github.com/TimThereis3n/CapyPilot/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-facc15?style=flat-square)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-22c55e?style=flat-square)](#快速开始1-分钟上手)
 [![Zero Build](https://img.shields.io/badge/Setup-Zero%20Build-18181b?style=flat-square)](#快速开始1-分钟上手)
@@ -45,10 +45,10 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 ## 快速开始（1 分钟上手）
 
 ### 1. 下载代码
-前往 [Releases 页面](https://github.com/TimThereis3n/capybara-browser-agent/releases) 下载 `Source code (zip)` 并解压，或直接克隆：
+前往 [Releases 页面](https://github.com/TimThereis3n/CapyPilot/releases) 下载 `Source code (zip)` 并解压，或直接克隆：
 
 ```bash
-git clone https://github.com/TimThereis3n/capybara-browser-agent.git
+git clone https://github.com/TimThereis3n/CapyPilot.git
 ```
 
 ### 2. 加载到 Edge 或 Chrome
@@ -68,7 +68,7 @@ git clone https://github.com/TimThereis3n/capybara-browser-agent.git
 ## 项目结构
 
 ```text
-capybara-browser-agent/
+CapyPilot/
 ├── manifest.json          # Manifest V3 配置（Chrome / Edge 通用）
 ├── background.js          # Service Worker：侧边栏开关、跨标签页跟随、按需截屏
 ├── content.js             # DOM + Shadow DOM + <select> 感知、MutationObserver 稳态检测、卡通高亮框

@@ -7,7 +7,7 @@ Real-time bidirectional voice streaming (Gemini Live) · Hybrid DOM + On-Demand 
 
 English | [简体中文](README.zh-CN.md)
 
-[![Release](https://img.shields.io/github/v/release/TimThereis3n/capybara-browser-agent?color=3b82f6&style=flat-square)](https://github.com/TimThereis3n/capybara-browser-agent/releases)
+[![Release](https://img.shields.io/github/v/release/TimThereis3n/CapyPilot?color=3b82f6&style=flat-square)](https://github.com/TimThereis3n/CapyPilot/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-facc15?style=flat-square)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-22c55e?style=flat-square)](#quick-start)
 [![Zero Build](https://img.shields.io/badge/Setup-Zero%20Build-18181b?style=flat-square)](#quick-start)
@@ -45,10 +45,10 @@ Most browser automation agents take a full-screen screenshot on every single cli
 ## Quick Start (1 Minute)
 
 ### 1. Download the Extension
-Download `Source code (zip)` from the [Releases page](https://github.com/TimThereis3n/capybara-browser-agent/releases) and unzip it, or clone directly:
+Download `Source code (zip)` from the [Releases page](https://github.com/TimThereis3n/CapyPilot/releases) and unzip it, or clone directly:
 
 ```bash
-git clone https://github.com/TimThereis3n/capybara-browser-agent.git
+git clone https://github.com/TimThereis3n/CapyPilot.git
 ```
 
 ### 2. Load into Chrome or Edge
@@ -68,7 +68,7 @@ git clone https://github.com/TimThereis3n/capybara-browser-agent.git
 ## Architecture
 
 ```text
-capybara-browser-agent/
+CapyPilot/
 ├── manifest.json          # Manifest V3 config (Chrome & Edge)
 ├── background.js          # Service Worker: side panel toggle, new-tab following, on-demand captureVisibleTab
 ├── content.js             # Hybrid DOM + Shadow DOM + <select> extractor, MutationObserver settle, comic overlay
