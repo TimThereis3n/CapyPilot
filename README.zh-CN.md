@@ -18,7 +18,7 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 
 ## 演示视频（实时语音 + 自动看屏 · 中英双语字幕）
 
-[![观看 CapyPilot 演示视频](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4)
+https://github.com/user-attachments/assets/c02a1dac-4fb2-415a-9b62-10863cacb825
 
 > 点击封面直接在 GitHub 观看双语字幕演示视频（[`docs/demo.mp4`](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4) · [直接下载](https://github.com/TimThereis3n/CapyPilot/raw/main/docs/demo.mp4)）。
 
