@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skydive Mini</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Single-Row Cartoon Header -->
+    <header class="header">
+      <div class="brand">
+        <span class="mascot-badge" aria-hidden="true">
+          <img src="assets/capybara.png" alt="" class="capy-badge-img" />
+        </span>
+        <span class="brand-name">Skydive</span>
+        <span class="status-pill">
+          <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+          <span class="brand-status" id="statusText">就绪</span>
+        </span>
+      </div>
+      <div class="header-actions">
+        <button id="libraryToggleBtn" class="icon-action" title="快捷任务与站点记忆" aria-label="快捷任务与站点记忆">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </button>
+        <button id="clearBtn" class="icon-action" title="清空会话" aria-label="清空会话">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+        </button>
+        <button id="settingsToggleBtn" class="icon-action" title="设置" aria-label="设置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Single-Line Subtle Telemetry (Hidden When Idle) -->
+    <div id="statsStrip" class="stats-strip hidden" aria-live="polite">
+      <span id="statsText"></span>
+    </div>
+
+    <!-- Progressive-Disclosure Sheet: Quick Tasks & Site Memory -->
+    <section id="libraryPanel" class="sheet hidden" aria-label="快捷任务与站点记忆">
+      <div class="seg-tabs" role="tablist">
+        <button class="seg-tab active" data-lib-tab="tasks" type="button" role="tab">快捷任务</button>
+        <button class="seg-tab" data-lib-tab="memory" type="button" role="tab">站点记忆</button>
+      </div>
+
+      <div id="libTabTasks" class="sheet-body">
+        <div class="sheet-row">
+          <span class="sheet-caption">快捷任务</span>
+          <button id="showAddTaskBtn" class="btn-secondary" type="button">新建</button>
+        </div>
+
+        <div id="addTaskForm" class="form-group hidden">
+          <input id="taskTitleInput" type="text" placeholder="名称，例如：查教务通知" />
+          <input id="taskPromptInput" type="text" placeholder="指令，例如：筛选教务类，总结最新通知" />
+          <div class="row-gap">
+            <input id="taskUrlInput" type="text" placeholder="起始网址（选填）" />
+            <button id="fillCurrentUrlBtn" class="btn-secondary" type="button">当前页</button>
+          </div>
+          <div class="row-end">
+            <button id="cancelAddTaskBtn" class="btn-ghost" type="button">取消</button>
+            <button id="saveAddTaskBtn" class="btn-primary" type="button">保存</button>
+          </div>
+        </div>
+
+        <div id="quickTasksList" class="list-stack"></div>
+      </div>
+
+      <div id="libTabMemory" class="sheet-body hidden">
+        <div class="sheet-row">
+          <span class="sheet-caption">站点记忆</span>
+          <button id="clearMemoryBtn" class="btn-ghost danger-text" type="button">清空全部</button>
+        </div>
+        <div id="memoryList" class="list-stack"></div>
+      </div>
+    </section>
+
+    <!-- Progressive-Disclosure Sheet: Settings (常用 / 语音 / 高级) -->
+    <section id="settingsPanel" class="sheet hidden" aria-label="设置">
+      <div class="seg-tabs" role="tablist">
+        <button class="seg-tab active" data-set-tab="basic" type="button" role="tab">常用</button>
+        <button class="seg-tab" data-set-tab="voice" type="button" role="tab">语音</button>
+        <button class="seg-tab" data-set-tab="advanced" type="button" role="tab">高级</button>
+      </div>
+
+      <!-- Tab 1: Basic -->
+      <div id="setTabBasic" class="sheet-body">
+        <label class="field">
+          <span>API Key</span>
+          <input id="apiKeyInput" type="password" placeholder="粘贴 Gemini API Key" autocomplete="off" />
+        </label>
+
+        <label class="field">
+          <span>文字模式模型</span>
+          <select id="geminiModelSelect">
+            <option value="gemini-helium">gemini-helium（默认）</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+            <option value="gemini-4-neon">gemini-4-neon</option>
+          </select>
+          <input id="openaiModelInput" class="hidden" type="text" placeholder="例如 gpt-4o-mini" />
+        </label>
+
+        <label class="field">
+          <span>实时语音人声</span>
+          <div class="row-gap">
+            <select id="liveVoiceSelect">
+              <option value="Fola">Fola</option>
+              <option value="Kore">Kore</option>
+              <option value="Aoede">Aoede</option>
+              <option value="Leda">Leda</option>
+              <option value="Zephyr">Zephyr</option>
+              <option value="Puck">Puck</option>
+              <option value="Fenrir">Fenrir</option>
+            </select>
+            <button id="previewLiveVoiceBtn" type="button" class="btn-secondary">试听</button>
+          </div>
+          <div id="liveVoiceStatus" class="vd-status"></div>
+        </label>
+
+        <label class="check-row">
+          <input id="safeModeCheckbox" type="checkbox" checked />
+          <span>敏感操作前确认（删除 / 支付 / 退出登录）</span>
+        </label>
+      </div>
+
+      <!-- Tab 2: Voice & TTS -->
+      <div id="setTabVoice" class="sheet-body hidden">
+        <label class="field">
+          <span>单句录音方式</span>
+          <select id="voiceEngineSelect">
+            <option value="native_gemini">Gemini 原生音频</option>
+            <option value="web_speech">浏览器语音识别</option>
+          </select>
+        </label>
+
+        <label class="check-row">
+          <input id="ttsCheckbox" type="checkbox" />
+          <span>文字模式下语音播报结果</span>
+        </label>
+
+        <div id="ttsConfigBox" class="form-group hidden">
+          <label class="field">
+            <span>播报引擎</span>
+            <select id="ttsEngineSelect">
+              <option value="edge_natural">Edge 微软语音</option>
+              <option value="gemini_tts">Gemini TTS</option>
+            </select>
+          </label>
+
+          <div id="edgeTtsFields" class="sub-stack">
+            <div class="row-gap">
+              <select id="edgeVoiceSelect"></select>
+              <button id="previewTtsBtn" type="button" class="btn-secondary">试听</button>
+            </div>
+            <label class="field">
+              <span>语速</span>
+              <select id="ttsRateSelect">
+                <option value="0.95">0.95x</option>
+                <option value="1.08" selected>1.08x</option>
+                <option value="1.22">1.22x</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="geminiTtsFields" class="sub-stack hidden">
+            <div class="row-gap">
+              <select id="geminiTtsVoiceSelect">
+                <option value="Kore">Kore</option>
+                <option value="Aoede">Aoede</option>
+                <option value="Leda">Leda</option>
+                <option value="Zephyr">Zephyr</option>
+                <option value="Puck">Puck</option>
+                <option value="Fenrir">Fenrir</option>
+              </select>
+              <button id="previewGeminiTtsBtn" type="button" class="btn-secondary">试听</button>
+            </div>
+            <input id="geminiTtsStyleInput" type="text" placeholder="语气风格，例如：自然、简短" />
+            <div class="divider"></div>
+            <span class="sheet-caption">自定义音色</span>
+            <input id="voiceDesignPromptInput" type="text" placeholder="描述想要的声音特征" />
+            <div class="row-gap">
+              <select id="voiceDesignGenderSelect">
+                <option value="female">女声</option>
+                <option value="male">男声</option>
+              </select>
+              <button id="designVoiceBtn" type="button" class="btn-primary">生成并试听</button>
+            </div>
+            <div class="row-gap">
+              <input id="geminiCustomVoiceIdInput" type="text" placeholder="音色 ID (voice_...)" />
+              <button id="clearCustomVoiceBtn" type="button" class="btn-secondary">重置</button>
+            </div>
+            <div id="voiceDesignStatus" class="vd-status"></div>
+          </div>
+        </div>
+
+        <div class="row-gap">
+          <button id="openMicPermBtn" type="button" class="btn-secondary">重新授权麦克风</button>
+        </div>
+      </div>
+
+      <!-- Tab 3: Advanced -->
+      <div id="setTabAdvanced" class="sheet-body hidden">
+        <label class="field">
+          <span>模型服务商</span>
+          <select id="providerSelect">
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI 兼容接口</option>
+          </select>
+        </label>
+
+        <label class="field hidden" id="baseUrlField">
+          <span>Base URL</span>
+          <input id="baseUrlInput" type="text" placeholder="https://api.openai.com/v1" />
+        </label>
+
+        <label class="field">
+          <span>屏幕视觉策略</span>
+          <select id="visionModeSelect">
+            <option value="auto">按需截屏</option>
+            <option value="always">每步截屏</option>
+            <option value="off">关闭截屏</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="sheet-footer">
+        <a id="getFreeKeyLink" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" class="subtle-link">获取免费 Key</a>
+        <button id="saveSettingsBtn" class="btn-primary" type="button">保存设置</button>
+      </div>
+    </section>
+
+    <!-- Sensitive Action Confirmation -->
+    <section id="confirmCard" class="confirm-bar hidden" role="alert">
+      <div class="confirm-desc" id="confirmDesc">确认点击敏感按钮？</div>
+      <div class="row-end">
+        <button id="confirmNoBtn" class="btn-ghost" type="button">跳过</button>
+        <button id="confirmYesBtn" class="btn-danger" type="button">继续点击</button>
+      </div>
+    </section>
+
+    <!-- Main Cartoon Stream -->
+    <main id="timeline" class="timeline">
+      <div id="emptyState" class="empty-state">
+        <div class="empty-mascot" aria-hidden="true">
+          <img src="assets/capybara.png" alt="卡皮巴拉" class="capy-hero-img" />
+        </div>
+        <h2 class="empty-title">边聊边操控当前网页</h2>
+        <p class="empty-sub">点左下角开启实时语音，或者直接选个快捷任务出发。</p>
+        <div id="emptyPresets" class="preset-list"></div>
+      </div>
+    </main>
+
+    <!-- Unified Bottom Cartoon Dock -->
+    <footer class="dock">
+      <!-- Live Voice Active Strip -->
+      <div id="liveBar" class="live-strip hidden">
+        <div class="live-strip-left">
+          <span class="live-capy-wrap" aria-hidden="true">
+            <img src="assets/capybara.png" alt="" class="live-capy-img" />
+            <span class="live-indicator"></span>
+          </span>
+          <span id="livePill" class="live-label">实时语音中</span>
+          <div class="meter-track"><div id="liveMeterBar" class="meter-fill"></div></div>
+        </div>
+        <div class="live-strip-right">
+          <button id="liveMuteBtn" class="strip-icon-btn" title="静音或取消静音" aria-label="静音">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+          </button>
+          <button id="liveVisionBtn" class="strip-icon-btn" title="将当前网页画面推给模型看" aria-label="看屏幕">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+          <button id="liveHangupBtn" class="strip-text-btn" type="button">挂断</button>
+        </div>
+      </div>
+
+      <!-- Push-to-Talk Recording Strip -->
+      <div id="voiceMeterWrap" class="live-strip ptt-strip hidden">
+        <span id="voiceStatusLabel" class="live-label">正在录音…</span>
+        <div class="meter-track"><div id="voiceMeterBar" class="meter-fill"></div></div>
+      </div>
+
+      <!-- Tactile Cartoon Input Shell -->
+      <div class="input-shell">
+        <textarea
+          id="promptInput"
+          rows="1"
+          placeholder="输入网页指令，或点左下角开启实时语音…"
+        ></textarea>
+        <div class="input-bar">
+          <div class="bar-left">
+            <button id="liveCallBtn" class="live-trigger" type="button" title="开启 Gemini Live 双向实时语音流">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><path d="M6 7v10"/><path d="M18 7v10"/><path d="M2 10v4"/><path d="M22 10v4"/></svg>
+              <span id="liveCallText">实时语音</span>
+            </button>
+            <button id="pttBtn" class="icon-action small" type="button" title="单句语音发送" aria-label="单句语音">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+            </button>
+          </div>
+          <div class="bar-right">
+            <button id="stopBtn" class="send-btn stop hidden" type="button" title="停止执行" aria-label="停止执行">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+            </button>
+            <button id="sendBtn" class="send-btn" type="button" title="发送（Enter）" aria-label="发送">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
