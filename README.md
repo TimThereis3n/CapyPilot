@@ -18,9 +18,9 @@ English | [简体中文](README.zh-CN.md)
 
 ## Demo Video (Live Voice + Auto-Vision, EN & ZH Subtitles)
 
-[![Watch CapyPilot Demo Video](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4)
+[![Watch CapyPilot Demo Video](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4)
 
-> Click the cover above to watch/download the subtitled demo ([`CapyPilot-V1.1-demo.mp4`](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4) · also included locally at [`docs/demo.mp4`](docs/demo.mp4)).
+> Click the cover above to watch the subtitled demo on GitHub ([`docs/demo.mp4`](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4) · [Direct Download](https://github.com/TimThereis3n/CapyPilot/raw/main/docs/demo.mp4)).
 
 ---
 
@@ -50,7 +50,7 @@ Most browser automation agents take a full-screen screenshot on every single cli
 ## Quick Start (1 Minute)
 
 ### 1. Download the Extension
-Download `CapyPilot-V1.1.zip` from the [Releases page](https://github.com/TimThereis3n/CapyPilot/releases) and unzip it, or clone directly:
+Download `Source code (zip)` from the [Releases page](https://github.com/TimThereis3n/CapyPilot/releases) and unzip it, or clone directly:
 
 ```bash
 git clone https://github.com/TimThereis3n/CapyPilot.git

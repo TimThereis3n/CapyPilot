@@ -18,9 +18,9 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 
 ## 演示视频（实时语音 + 自动看屏 · 中英双语字幕）
 
-[![观看 CapyPilot 演示视频](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4)
+[![观看 CapyPilot 演示视频](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4)
 
-> 点击封面观看/下载双语字幕演示视频（[`CapyPilot-V1.1-demo.mp4`](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4) · 仓库内也已附带 [`docs/demo.mp4`](docs/demo.mp4)）。
+> 点击封面直接在 GitHub 观看双语字幕演示视频（[`docs/demo.mp4`](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4) · [直接下载](https://github.com/TimThereis3n/CapyPilot/raw/main/docs/demo.mp4)）。
 
 ---
 
@@ -50,7 +50,7 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 ## 快速开始（1 分钟上手）
 
 ### 1. 下载插件包
-前往 [Releases 页面](https://github.com/TimThereis3n/CapyPilot/releases) 下载 `CapyPilot-V1.1.zip` 并解压，或直接克隆：
+前往 [Releases 页面](https://github.com/TimThereis3n/CapyPilot/releases) 下载 `Source code (zip)` 并解压，或直接克隆：
 
 ```bash
 git clone https://github.com/TimThereis3n/CapyPilot.git
