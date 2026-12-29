@@ -1,4 +1,4 @@
-// agent-engine.js - Skydive Mini v0.2 Execution Engine
+// agent-engine.js - CapyPilot v1.0 Execution Engine
 // Implements:
 // 1. Compact structured DOM + <select> options + pageDigest perception + [NEW] diff markers
 // 2. Zero-turn Fast Launch (startUrl) + Per-domain Site Memory injection & auto-learning
@@ -127,7 +127,7 @@ export function evaluateExpectation(action, result) {
   return { met: true, reason: "符合预期" };
 }
 
-export class SkydiveAgentEngine {
+export class CapyPilotAgentEngine {
   constructor({ bridge, memoryStore = null, planFn = requestNextPlan, onEvent = () => {} }) {
     this.bridge = bridge;
     this.memoryStore = memoryStore;

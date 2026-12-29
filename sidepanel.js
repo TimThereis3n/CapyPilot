@@ -1,8 +1,8 @@
-// sidepanel.js - UI Controller for Skydive Mini v0.3.1 (Distilled Operate-Mode UI)
+// sidepanel.js - UI Controller for CapyPilot v1.0 (Distilled Operate-Mode UI)
 // Connects Side Panel UI, Gemini Live Bidirectional Voice Stream, Push-to-Talk,
-// Edge Natural & Gemini 3.8 TTS, Quick Tasks, Site Memory, and SkydiveAgentEngine.
+// Edge Natural & Gemini 3.8 TTS, Quick Tasks, Site Memory, and CapyPilotAgentEngine.
 
-import { SkydiveAgentEngine } from "./agent-engine.js";
+import { CapyPilotAgentEngine } from "./agent-engine.js";
 import { SiteMemoryStore } from "./site-memory.js";
 import { VoiceController } from "./voice-controller.js";
 import { TtsPlayer, createGeminiDesignedVoice } from "./tts-controller.js";
@@ -210,7 +210,7 @@ function appendMessage({ role = "assistant", label = "", text = "", savePrompt =
   el.className = `msg ${role}`;
 
   const isBot = role === "assistant" || role === "done";
-  const displayLabel = label || (role === "done" ? "Skydive" : "");
+  const displayLabel = label || (role === "done" ? "CapyPilot" : "");
 
   if (displayLabel || savePrompt) {
     const head = document.createElement("div");
@@ -285,7 +285,7 @@ function updateLiveCaption(kind, text, finalize = false) {
   if (!holder) {
     holder = appendMessage({
       role: isUser ? "user" : "assistant",
-      label: isUser ? "你 · 语音" : `Skydive · ${currentConfig.liveVoice || "Fola"}`,
+      label: isUser ? "你 · 语音" : `CapyPilot · ${currentConfig.liveVoice || "Fola"}`,
       text
     });
     if (isUser) activeUserCaption = holder;
@@ -410,7 +410,7 @@ const liveSession = new GeminiLiveSession({
 });
 
 // --- Classic Multi-Step Agent Engine ---
-const engine = new SkydiveAgentEngine({
+const engine = new CapyPilotAgentEngine({
   bridge: browserBridge,
   memoryStore,
   onEvent(evt) {
@@ -736,9 +736,17 @@ function collectDraftConfig() {
   };
 }
 
+const CONFIG_KEY = "capyPilotConfig";
+const LEGACY_CONFIG_KEY = "skydiveConfig";
+
 async function loadSettings() {
-  const stored = await chrome.storage.local.get("skydiveConfig");
-  currentConfig = { ...DEFAULT_CONFIG, ...(stored.skydiveConfig || {}) };
+  const stored = await chrome.storage.local.get([CONFIG_KEY, LEGACY_CONFIG_KEY]);
+  let savedConfig = stored[CONFIG_KEY];
+  if (!savedConfig && stored[LEGACY_CONFIG_KEY]) {
+    savedConfig = stored[LEGACY_CONFIG_KEY];
+    await chrome.storage.local.set({ [CONFIG_KEY]: savedConfig });
+  }
+  currentConfig = { ...DEFAULT_CONFIG, ...(savedConfig || {}) };
 
   providerSelect.value = currentConfig.provider || "gemini";
   apiKeyInput.value = currentConfig.apiKey || "";
@@ -772,7 +780,7 @@ async function loadSettings() {
 
 async function saveSettings() {
   currentConfig = collectDraftConfig();
-  await chrome.storage.local.set({ skydiveConfig: currentConfig });
+  await chrome.storage.local.set({ [CONFIG_KEY]: currentConfig });
   closeSheets();
   setStatus("idle", currentConfig.apiKey ? "就绪" : "待配置 Key");
 }
@@ -861,7 +869,7 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
     // Primary path: lightweight REST TTS (same preset voice catalog, no Live WS quota burn, no WS 1011)
     try {
       await ttsPlayer.speak(
-        "你好，我是你的网页助手，随时可以开始。",
+        "你好，我是 CapyPilot，随时可以帮你操作网页。",
         {
           ...draft,
           ttsEngine: "gemini_tts",
@@ -899,7 +907,7 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
 
 previewTtsBtn.addEventListener("click", () => {
   const draft = collectDraftConfig();
-  ttsPlayer.speakBrowser("你好，我是 Skydive 助手，已经准备好帮你操作网页。", {
+  ttsPlayer.speakBrowser("你好，我是 CapyPilot，已经准备好帮你操作网页。", {
     voiceName: draft.edgeVoiceName,
     rate: draft.ttsRate
   });
@@ -911,7 +919,7 @@ previewGeminiTtsBtn.addEventListener("click", async () => {
   voiceDesignStatus.textContent = "正在生成试听…";
   previewGeminiTtsBtn.disabled = true;
   try {
-    await ttsPlayer.speak("你好，我是 Skydive 助手，现在这个声音听起来是不是自然多了？", { ...draft, ttsEngine: "gemini_tts" }, {
+    await ttsPlayer.speak("你好，我是 CapyPilot，现在这个声音听起来是不是自然多了？", { ...draft, ttsEngine: "gemini_tts" }, {
       force: true,
       onError: (msg) => {
         throw new Error(msg);
@@ -941,7 +949,7 @@ designVoiceBtn.addEventListener("click", async () => {
     });
     geminiCustomVoiceIdInput.value = created.id || "";
     currentConfig = collectDraftConfig();
-    await chrome.storage.local.set({ skydiveConfig: currentConfig });
+    await chrome.storage.local.set({ [CONFIG_KEY]: currentConfig });
     voiceDesignStatus.textContent = `已保存音色 ${created.id}`;
     if (created.sampleAudio) {
       await ttsPlayer.playBase64Audio(created.sampleAudio);

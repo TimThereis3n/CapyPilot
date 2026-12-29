@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Skydive Mini - 极速网页自动执行助手",
+  "name": "CapyPilot - 实时语音网页副驾驶",
   "version": "1.0.0",
-  "description": "面向 Edge/Chrome 的 Skydive 风格侧边栏：Gemini Live 真正双向实时语音流与原生打断、边聊边操作网页、下拉框一步选择与站点路径记忆。",
+  "description": "面向 Chrome / Edge 的实时语音网页副驾驶：Gemini Live 双向实时语音流、原生随时打断、混合 DOM + 按需视觉感知与站点路径记忆。",
   "permissions": [
     "sidePanel",
     "activeTab",
@@ -17,7 +17,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "打开 Skydive Mini 侧边栏",
+    "default_title": "打开 CapyPilot 侧边栏",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

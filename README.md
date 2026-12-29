@@ -1,8 +1,8 @@
 <div align="center">
 
-# Capybara Browser Agent
+# CapyPilot
 
-**A zero-build, neo-comic Side Panel browser automation agent for Chrome & Edge**  
+**A zero-build, neo-comic Side Panel browser automation copilot for Chrome & Edge**  
 Real-time bidirectional voice streaming (Gemini Live) · Hybrid DOM + On-Demand Vision · Per-Site Path Memory
 
 English | [简体中文](README.zh-CN.md)
@@ -14,13 +14,13 @@ English | [简体中文](README.zh-CN.md)
 
 </div>
 
-![Capybara Browser Agent UI Preview](docs/preview.png)
+![CapyPilot UI Preview](docs/preview.png)
 
 ---
 
-## Why Capybara Browser Agent?
+## Why CapyPilot?
 
-Most browser automation agents take a full-screen screenshot on every single click, wait blindly with fixed sleeps, and feel like slow walkie-talkies. **Capybara Browser Agent** brings **real-time, low-latency voice + browser control** straight into your everyday Chrome or Edge Side Panel — with **no Node.js, no Python, no backend server, and zero build step**.
+Most browser automation agents take a full-screen screenshot on every single click, wait blindly with fixed sleeps, and feel like slow walkie-talkies. **CapyPilot** brings **real-time, low-latency voice + browser control** straight into your everyday Chrome or Edge Side Panel — with **no Node.js, no Python, no backend server, and zero build step**.
 
 ## Key Features
 

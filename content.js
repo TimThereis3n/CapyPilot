@@ -1,10 +1,10 @@
-// content.js - Skydive Mini v0.2 Page Perception, Event-Driven Diffing, Action Executor & Visual Overlay
+// content.js - CapyPilot v1.0 Page Perception, Event-Driven Diffing, Action Executor & Visual Overlay
 // Supports Chromium (Edge/Chrome), Shadow DOM (YouTube), SPA video sites (Bilibili),
 // native <select> option extraction & 1-step selection, and compact page digest for summaries.
 
 (() => {
-  if (window.__skydiveMiniLoaded) return;
-  window.__skydiveMiniLoaded = true;
+  if (window.__capyPilotLoaded) return;
+  window.__capyPilotLoaded = true;
 
   const elementRegistry = new Map();
   let lastSnapshotLabels = new Set();
@@ -157,7 +157,7 @@
     for (const el of rawCandidates) {
       if (seen.has(el)) continue;
       seen.add(el);
-      if (el.closest("#skydive-mini-overlay-root")) continue;
+      if (el.closest("#capy-pilot-overlay-root")) continue;
       if (!isElementVisible(el)) continue;
 
       const rect = el.getBoundingClientRect();
@@ -276,10 +276,10 @@
 
   // --- Visual Highlight Overlay ---
   function getOverlayRoot() {
-    let root = document.getElementById("skydive-mini-overlay-root");
+    let root = document.getElementById("capy-pilot-overlay-root");
     if (!root) {
       root = document.createElement("div");
-      root.id = "skydive-mini-overlay-root";
+      root.id = "capy-pilot-overlay-root";
       Object.assign(root.style, {
         position: "fixed",
         inset: "0",
@@ -292,7 +292,7 @@
   }
 
   function clearOverlay() {
-    const root = document.getElementById("skydive-mini-overlay-root");
+    const root = document.getElementById("capy-pilot-overlay-root");
     if (root) root.innerHTML = "";
   }
 
@@ -317,7 +317,7 @@
     });
 
     const tag = document.createElement("div");
-    tag.textContent = `Skydive · ${caption}`;
+    tag.textContent = `CapyPilot · ${caption}`;
     Object.assign(tag.style, {
       position: "fixed",
       left: `${Math.max(8, Math.min(window.innerWidth - 240, rect.left))}px`,
@@ -616,7 +616,7 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg.type === "SKYDIVE_PING") {
+    if (msg.type === "CAPYPILOT_PING") {
       sendResponse({ ok: true });
       return false;
     }

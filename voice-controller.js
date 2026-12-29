@@ -1,4 +1,4 @@
-// voice-controller.js - Skydive Mini Native Multimodal Audio + Local VAD Barge-In Controller
+// voice-controller.js - CapyPilot Native Multimodal Audio + Local VAD Controller
 // Records 16kHz mono PCM WAV directly in-browser (universally accepted by Gemini Interactions v1),
 // with a 450ms pre-roll ring buffer so the first syllable is never clipped,
 // plus optional Web Speech API fallback and cancellable TTS readout.

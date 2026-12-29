@@ -1,4 +1,4 @@
-// site-memory.js - Per-domain learned path memory & Custom Quick Tasks store for Skydive Mini
+// site-memory.js - Per-domain learned path memory & Custom Quick Tasks store for CapyPilot
 
 export const DEFAULT_QUICK_TASKS = [
   {
@@ -45,13 +45,22 @@ export function createChromeStorageAdapter() {
 export class SiteMemoryStore {
   constructor(storage = null) {
     this.storage = storage || createChromeStorageAdapter();
-    this.MEMORY_KEY = "skydiveSiteMemory_v1";
-    this.TASKS_KEY = "skydiveQuickTasks_v1";
+    this.MEMORY_KEY = "capyPilotSiteMemory_v1";
+    this.TASKS_KEY = "capyPilotQuickTasks_v1";
+    // Legacy v0.x storage keys for seamless one-time migration
+    this.LEGACY_MEMORY_KEY = "skydiveSiteMemory_v1";
+    this.LEGACY_TASKS_KEY = "skydiveQuickTasks_v1";
   }
 
   async getAllMemories() {
     const data = await this.storage.get(this.MEMORY_KEY);
-    return data && typeof data === "object" ? data : {};
+    if (data && typeof data === "object") return data;
+    const legacy = await this.storage.get(this.LEGACY_MEMORY_KEY);
+    if (legacy && typeof legacy === "object" && Object.keys(legacy).length > 0) {
+      await this.storage.set(this.MEMORY_KEY, legacy);
+      return legacy;
+    }
+    return {};
   }
 
   async getHintsForUrl(url) {
@@ -127,6 +136,11 @@ export class SiteMemoryStore {
     const saved = await this.storage.get(this.TASKS_KEY);
     if (Array.isArray(saved) && saved.length > 0) {
       return saved;
+    }
+    const legacy = await this.storage.get(this.LEGACY_TASKS_KEY);
+    if (Array.isArray(legacy) && legacy.length > 0) {
+      await this.storage.set(this.TASKS_KEY, legacy);
+      return legacy;
     }
     return DEFAULT_QUICK_TASKS.map((t) => ({ ...t }));
   }

@@ -1,8 +1,8 @@
 <div align="center">
 
-# Capybara Browser Agent（卡皮巴拉浏览器副驾驶）
+# CapyPilot（卡皮巴拉浏览器副驾驶）
 
-**零构建、高对比度卡通风的 Chrome / Edge 侧边栏自动执行助手**  
+**零构建、高对比度卡通风的 Chrome / Edge 侧边栏实时语音执行副驾驶**  
 Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点路径记忆
 
 [English](README.md) | 简体中文
@@ -14,13 +14,13 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 
 </div>
 
-![Capybara Browser Agent 界面三态预览](docs/preview.png)
+![CapyPilot 界面三态预览](docs/preview.png)
 
 ---
 
-## 为什么做这个项目？
+## 为什么做 CapyPilot？
 
-大多数浏览器自动化插件每点一下都要截全屏大图、靠 `sleep` 死等加载，语音体验也停留在“录音 → 上传 → 等回复”的对讲机模式。**Capybara Browser Agent** 把**低延迟双向实时语音流 + 网页自动执行**直接装进了 Chrome / Edge 侧边栏——**不需要安装 Node.js、不需要 Python、不需要跑后端，解压即可加载使用**。
+大多数浏览器自动化插件每点一下都要截全屏大图、靠 `sleep` 死等加载，语音体验也停留在“录音 → 上传 → 等回复”的对讲机模式。**CapyPilot** 把**低延迟双向实时语音流 + 网页自动执行**直接装进了 Chrome / Edge 侧边栏——**不需要安装 Node.js、不需要 Python、不需要跑后端，解压即可加载使用**。
 
 ## 核心特性
 

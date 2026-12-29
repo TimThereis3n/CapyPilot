@@ -1,4 +1,4 @@
-// background.js - Service Worker for Skydive Mini
+// background.js - Service Worker for CapyPilot
 // Handles side panel toggle, tab navigation, new-tab following (e.g. video sites opening links in new tabs),
 // content script injection recovery, and on-demand compressed viewport screenshots.
 
@@ -14,7 +14,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     try {
       await chrome.sidePanel.open({ windowId: tab.windowId });
     } catch (err) {
-      console.warn("[Skydive Mini] Failed to open side panel:", err);
+      console.warn("[CapyPilot] Failed to open side panel:", err);
     }
   }
 });
@@ -71,7 +71,7 @@ async function waitForTabComplete(tabId, timeoutMs = 10000) {
 
 async function ensureContentScript(tabId) {
   try {
-    const ping = await chrome.tabs.sendMessage(tabId, { type: "SKYDIVE_PING" });
+    const ping = await chrome.tabs.sendMessage(tabId, { type: "CAPYPILOT_PING" });
     if (ping && ping.ok) return true;
   } catch (_) {
     // Content script not yet injected; inject it now.

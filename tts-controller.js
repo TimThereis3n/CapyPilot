@@ -1,4 +1,4 @@
-// tts-controller.js - Natural Voice Output for Skydive Mini
+// tts-controller.js - Natural Voice Output for CapyPilot
 // Mode 1: Edge/Browser Natural Neural Voices (auto-prefers Microsoft Xiaoxiao/Yunxi Natural over robotic SAPI voices)
 // Mode 2: Gemini 3.8 Flash-Lite TTS (prebuilt expressive voices + turn-level style + Voice Design custom personas)
 // Both modes support instant cancellation (barge-in) the moment the user speaks or stops execution.
@@ -134,7 +134,7 @@ export async function synthesizeGeminiTts({
 export async function createGeminiDesignedVoice({
   apiKey,
   description,
-  displayName = "Skydive Custom Voice",
+  displayName = "CapyPilot Custom Voice",
   gender = "female",
   languageCode = "zh-CN",
   model = "gemini-3.8-flash-lite-tts"

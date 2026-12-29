@@ -1,4 +1,4 @@
-// llm-client.js - Model Adapter for Skydive Mini v0.2
+// llm-client.js - Model Adapter for CapyPilot
 // Supports Gemini Interactions API (v1, default model: gemini-helium) with native multimodal audio + image,
 // plus OpenAI-compatible endpoints as fallback.
 
@@ -61,7 +61,7 @@ const ACTION_PLAN_SCHEMA = {
   required: ["thought", "status", "message", "actions"]
 };
 
-const SYSTEM_PROMPT = `你是 Skydive Mini，一个原生多模态、极低延迟的浏览器自动执行助手，运行在用户的 Edge/Chrome 侧边栏中。
+const SYSTEM_PROMPT = `你是 CapyPilot，一个原生多模态、极低延迟的浏览器自动执行助手，运行在用户的 Edge/Chrome 侧边栏中。
 你可以直接理解用户的文字指令或原生语音音频，结合当前网页的结构化交互元素列表（必要时附带截图）以及该网站的历史成功路径记忆，规划并执行最直接、稳妥的动作。
 
 核心原则：
