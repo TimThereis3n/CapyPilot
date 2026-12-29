@@ -18,7 +18,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Demo Video (Live Voice + Auto-Vision, EN & ZH Subtitles)
 
-[![Watch CapyPilot Demo Video](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4)
+https://github.com/user-attachments/assets/c02a1dac-4fb2-415a-9b62-10863cacb825
 
 > Click the cover above to watch the subtitled demo on GitHub ([`docs/demo.mp4`](https://github.com/TimThereis3n/CapyPilot/blob/main/docs/demo.mp4) · [Direct Download](https://github.com/TimThereis3n/CapyPilot/raw/main/docs/demo.mp4)).
 
