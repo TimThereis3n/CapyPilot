@@ -22,6 +22,12 @@ chrome.action.onClicked.addListener(async (tab) => {
 // Track newly opened tabs spawned by the active tab (very common on video sites like Bilibili)
 let recentSpawnedTab = null;
 
+// Track cross-origin iframe unified element IDs per tab: tabId -> Map<unifiedId, { frameId, localId }>
+const tabFrameElementMaps = new Map();
+
+// Event-driven Live Vision watch state (active only during Live Voice call when Auto-Vision is ON)
+let liveWatchActive = false;
+
 chrome.tabs.onCreated.addListener((tab) => {
   if (tab.openerTabId != null) {
     recentSpawnedTab = {
@@ -30,6 +36,10 @@ chrome.tabs.onCreated.addListener((tab) => {
       createdAt: Date.now()
     };
   }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  tabFrameElementMaps.delete(tabId);
 });
 
 async function getActiveTab() {
@@ -41,6 +51,56 @@ function isScriptableUrl(url) {
   if (!url) return false;
   return url.startsWith("http://") || url.startsWith("https://");
 }
+
+function broadcastLivePageEvent(payload) {
+  if (!liveWatchActive) return;
+  chrome.runtime.sendMessage({ type: "BG_LIVE_PAGE_EVENT", ...payload }).catch(() => {});
+}
+
+async function syncTabLiveWatch(tabId, enabled) {
+  if (!tabId) return;
+  try {
+    if (enabled) {
+      await ensureContentScript(tabId, false);
+    }
+    await chrome.tabs.sendMessage(tabId, { type: "CONTENT_SET_LIVE_WATCH", enabled: Boolean(enabled) }, { frameId: 0 });
+  } catch (_) {
+    // Non-scriptable page or closed tab
+  }
+}
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  if (!liveWatchActive) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || !isScriptableUrl(tab.url)) return;
+  syncTabLiveWatch(tab.id, true);
+  broadcastLivePageEvent({
+    reason: `切换标签页 · ${(tab.title || "").slice(0, 20) || "新页面"}`,
+    tabId: tab.id,
+    url: tab.url,
+    title: tab.title || ""
+  });
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (!liveWatchActive || !tab || !tab.active || !isScriptableUrl(tab.url)) return;
+  if (changeInfo.status === "complete") {
+    syncTabLiveWatch(tabId, true);
+    broadcastLivePageEvent({
+      reason: `页面加载完成 · ${(tab.title || "").slice(0, 20) || "新页面"}`,
+      tabId,
+      url: tab.url,
+      title: tab.title || ""
+    });
+  } else if (changeInfo.url) {
+    broadcastLivePageEvent({
+      reason: "网址切换",
+      tabId,
+      url: changeInfo.url,
+      title: tab.title || ""
+    });
+  }
+});
 
 async function waitForTabComplete(tabId, timeoutMs = 10000) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -69,29 +129,139 @@ async function waitForTabComplete(tabId, timeoutMs = 10000) {
   });
 }
 
-async function ensureContentScript(tabId) {
-  try {
-    const ping = await chrome.tabs.sendMessage(tabId, { type: "CAPYPILOT_PING" });
-    if (ping && ping.ok) return true;
-  } catch (_) {
-    // Content script not yet injected; inject it now.
+async function ensureContentScript(tabId, allFrames = false) {
+  if (!allFrames) {
+    try {
+      const ping = await chrome.tabs.sendMessage(tabId, { type: "CAPYPILOT_PING" }, { frameId: 0 });
+      if (ping && ping.ok) return true;
+    } catch (_) {
+      // Main-frame content script not yet injected; inject it now.
+    }
+
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      files: ["content.js"]
+    });
+    return true;
   }
 
   await chrome.scripting.executeScript({
-    target: { tabId },
+    target: { tabId, allFrames: true },
     files: ["content.js"]
   });
   return true;
 }
 
-async function sendToTabWithRecovery(tabId, message) {
-  await ensureContentScript(tabId);
-  return chrome.tabs.sendMessage(tabId, message);
+async function sendToTabWithRecovery(tabId, message, frameId = 0) {
+  await ensureContentScript(tabId, frameId !== 0);
+  return chrome.tabs.sendMessage(tabId, message, { frameId });
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+async function mergeCrossOriginFrames(tabId, mainSnapshot) {
+  const frameMap = new Map();
+  tabFrameElementMaps.set(tabId, frameMap);
+
+  if (!mainSnapshot || !mainSnapshot.hasCrossOriginFrames) {
+    return mainSnapshot;
+  }
+
+  try {
+    await ensureContentScript(tabId, true);
+    const frameResults = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: () => (typeof window.__capyPilotExtractChildSnapshot === "function" ? window.__capyPilotExtractChildSnapshot() : null)
+    });
+
+    if (!Array.isArray(frameResults) || frameResults.length === 0) {
+      return mainSnapshot;
+    }
+
+    let nextId = (mainSnapshot.elements || []).reduce((m, e) => Math.max(m, e.id || 0), 0) + 1;
+    let addedCount = 0;
+    const extraDigests = [];
+
+    for (const item of frameResults) {
+      if (!item || item.frameId === 0 || !item.result) continue;
+      const childSnap = item.result;
+      if (childSnap.pageDigest && (!mainSnapshot.pageDigest || mainSnapshot.pageDigest.length < 180)) {
+        extraDigests.push(childSnap.pageDigest);
+      }
+      if (!Array.isArray(childSnap.elements)) continue;
+      for (const el of childSnap.elements) {
+        if (addedCount >= 45) break;
+        const unifiedId = nextId++;
+        frameMap.set(unifiedId, { frameId: item.frameId, localId: el.id });
+        mainSnapshot.elements.push({
+          ...el,
+          id: unifiedId,
+          inIframe: true
+        });
+        addedCount++;
+      }
+    }
+
+    if (extraDigests.length > 0) {
+      mainSnapshot.pageDigest = [mainSnapshot.pageDigest, ...extraDigests]
+        .filter(Boolean)
+        .join(" | ")
+        .slice(0, 560);
+    }
+  } catch (_) {
+    // Graceful degradation if a sandboxed iframe refuses script injection
+  }
+
+  return mainSnapshot;
+}
+
+async function resolveCrossOriginFrameId(tabId, hitSrc) {
+  try {
+    await ensureContentScript(tabId, true);
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: () => ({ href: window.location.href, isTop: window === window.top })
+    });
+    const cleanTarget = String(hitSrc || "").split("#")[0];
+    let fallbackFrameId = null;
+    for (const r of results || []) {
+      if (!r || r.frameId === 0 || !r.result || r.result.isTop) continue;
+      if (fallbackFrameId == null) fallbackFrameId = r.frameId;
+      const href = String(r.result.href || "").split("#")[0];
+      if (cleanTarget && (href === cleanTarget || href.startsWith(cleanTarget) || cleanTarget.startsWith(href))) {
+        return r.frameId;
+      }
+    }
+    return fallbackFrameId;
+  } catch (_) {
+    return null;
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
+      if (msg.type === "CONTENT_LIVE_VISUAL_HINT") {
+        if (liveWatchActive && sender && sender.tab && sender.tab.active) {
+          broadcastLivePageEvent({
+            reason: msg.reason || "页面变化",
+            tabId: sender.tab.id,
+            url: sender.tab.url || "",
+            title: sender.tab.title || ""
+          });
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === "BG_SET_LIVE_WATCH") {
+        liveWatchActive = Boolean(msg.enabled);
+        const tab = await getActiveTab();
+        if (tab && isScriptableUrl(tab.url)) {
+          await syncTabLiveWatch(tab.id, liveWatchActive);
+        }
+        sendResponse({ ok: true, enabled: liveWatchActive });
+        return;
+      }
+
       if (msg.type === "BG_GET_ACTIVE_TAB") {
         const tab = await getActiveTab();
         sendResponse({ ok: true, tab });
@@ -113,6 +283,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const loaded = await waitForTabComplete(tab.id, 12000);
         // Brief settle delay for SPA hydration
         await new Promise((r) => setTimeout(r, 450));
+        if (liveWatchActive) {
+          syncTabLiveWatch(tab.id, true);
+        }
         sendResponse({ ok: true, tab: loaded || tab });
         return;
       }
@@ -142,11 +315,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
 
-        const res = await sendToTabWithRecovery(tab.id, {
-          type: "CONTENT_EXTRACT_SNAPSHOT",
-          maxElements: msg.maxElements || 110
-        });
-        sendResponse({ ok: true, snapshot: res.snapshot, tabId: tab.id });
+        const res = await sendToTabWithRecovery(
+          tab.id,
+          {
+            type: "CONTENT_EXTRACT_SNAPSHOT",
+            maxElements: msg.maxElements || 110
+          },
+          0
+        );
+        const merged = await mergeCrossOriginFrames(tab.id, res.snapshot);
+        sendResponse({ ok: true, snapshot: merged, tabId: tab.id });
         return;
       }
 
@@ -181,13 +359,55 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return null;
         }
 
+        // Route action to child iframe if element_id was merged from a cross-origin iframe
+        let targetFrameId = 0;
+        let dispatchedAction = msg.action;
+        if (msg.action && msg.action.element_id != null) {
+          const frameMap = tabFrameElementMaps.get(beforeTabId);
+          const mapped = frameMap && frameMap.get(Number(msg.action.element_id));
+          if (mapped) {
+            targetFrameId = mapped.frameId;
+            dispatchedAction = { ...msg.action, element_id: mapped.localId };
+          }
+        }
+
         let execRes;
         try {
-          execRes = await sendToTabWithRecovery(beforeTabId, {
-            type: "CONTENT_EXECUTE_ACTION",
-            action: msg.action,
-            safeMode: msg.safeMode !== false
-          });
+          execRes = await sendToTabWithRecovery(
+            beforeTabId,
+            {
+              type: "CONTENT_EXECUTE_ACTION",
+              action: dispatchedAction,
+              safeMode: msg.safeMode !== false
+            },
+            targetFrameId
+          );
+
+          // If click_xy landed on a cross-origin iframe in the top frame, forward to that child frame!
+          if (
+            targetFrameId === 0 &&
+            dispatchedAction &&
+            dispatchedAction.type === "click_xy" &&
+            execRes &&
+            execRes.crossOriginFrameHit
+          ) {
+            const subFrameId = await resolveCrossOriginFrameId(beforeTabId, execRes.crossOriginFrameHit.src);
+            if (subFrameId != null) {
+              execRes = await sendToTabWithRecovery(
+                beforeTabId,
+                {
+                  type: "CONTENT_EXECUTE_ACTION",
+                  action: {
+                    ...dispatchedAction,
+                    x: execRes.crossOriginFrameHit.subX,
+                    y: execRes.crossOriginFrameHit.subY
+                  },
+                  safeMode: msg.safeMode !== false
+                },
+                subFrameId
+              );
+            }
+          }
         } catch (err) {
           // If the click triggered an immediate full-page navigation or opened a new tab,
           // the content-script message channel can close mid-flight. Treat it as success!
@@ -252,7 +472,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ? await chrome.tabs.get(msg.tabId).catch(() => null)
           : await getActiveTab();
         if (tab && isScriptableUrl(tab.url)) {
-          await chrome.tabs.sendMessage(tab.id, { type: "CONTENT_CLEAR_OVERLAY" }).catch(() => {});
+          await chrome.tabs.sendMessage(tab.id, { type: "CONTENT_CLEAR_OVERLAY" }, { frameId: 0 }).catch(() => {});
+          const frameMap = tabFrameElementMaps.get(tab.id);
+          if (frameMap && frameMap.size > 0) {
+            const uniqueFrames = new Set(Array.from(frameMap.values()).map((v) => v.frameId));
+            for (const fid of uniqueFrames) {
+              await chrome.tabs.sendMessage(tab.id, { type: "CONTENT_CLEAR_OVERLAY" }, { frameId: fid }).catch(() => {});
+            }
+          }
         }
         sendResponse({ ok: true });
         return;

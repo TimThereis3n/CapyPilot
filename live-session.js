@@ -20,20 +20,36 @@ export const LIVE_VOICES = [
   { id: "Fenrir", label: "Fenrir（沉稳磁性男声）" }
 ];
 
-const LIVE_SYSTEM_INSTRUCTION = `你是 CapyPilot，正通过实时双向语音流和用户边聊边操作 Edge/Chrome 网页。
+const LIVE_SYSTEM_INSTRUCTION_ZH = `你是 CapyPilot，正通过实时双向语音流和用户边聊边操作 Edge/Chrome 网页。
 
-交流风格：
+交流风格与操作能力：
 1. 默认用自然、简洁、口语化的中文回复，像贴心朋友一样，每次说话控制在 1~2 句以内，不要念长篇大论或代码编号。
-2. 当用户让你打开网页、找入口、筛选分类、看收藏夹视频、或总结页面内容时，立刻调用工具去操作，并简短口头播报关键动作（例如“好，我帮你点进公文通看看”）。
-3. 每次操作前如果还不了解当前页面，先调用 get_page_state；执行 browser_action 或 navigate_to 后，工具返回里已经包含最新页面快照，你可以直接顺着继续下一步，不必多余再查。
-4. 看到 <select> 下拉框（带 options）时，优先用 browser_action 的 action_type="select_option" 一步选定。
-5. 如果界面元素看不清或操作没反应，调用 capture_screen 看一眼实时屏幕画面再判断。
+2. 当用户让你打开网页、找入口、筛选分类、看收藏夹视频、或总结页面内容时，立刻调用工具去操作，并简短口头播报关键动作（例如“好，我帮你点进收藏夹看看”）。
+3. 每次操作前如果还不了解当前页面元素编号，先调用 get_page_state（支持穿透 [IFRAME] 子帧与下拉框）；执行 browser_action 或 navigate_to 后，工具返回里已包含最新页面快照，可直接继续下一步。
+4. 当用户开启自动看屏时，页面切换或滚动后系统会自动静默推给你最新实时画面，你可以直接结合看到的画面回答问题；如果要点击画面里某个不在 DOM 列表中的图标/Canvas/播放器按钮，直接调用 browser_action 的 action_type="click_xy" 并给出视口归一化坐标 x、y（0~1000）。
+5. 看到 <select> 下拉框（带 options）时，优先用 browser_action 的 action_type="select_option" 一步选定。
 6. 遇到需要登录、验证码、或有多个选项不确定用户要哪个时，直接开口问用户。如果用户中途插话让你停或换目标，立刻服从。`;
+
+const LIVE_SYSTEM_INSTRUCTION_EN = `You are CapyPilot, a real-time voice AI browser agent helping the user control Edge/Chrome tabs live.
+
+Style & Capabilities:
+1. Reply naturally and concisely in English (or match the language the user speaks), keeping spoken replies to 1-2 short sentences without reading raw element IDs aloud.
+2. When asked to open sites, find links, filter lists, play saved videos, or summarize a page, call tools immediately and briefly narrate key actions.
+3. Call get_page_state before acting if you don't know the page's element IDs (supports [IFRAME] elements and <select> options). After navigate_to or browser_action, the updated snapshot is returned automatically.
+4. When Auto-Vision is active, fresh screen frames arrive silently whenever the page changes or scrolls. If a target icon/Canvas/player button isn't in the DOM list, use browser_action with action_type="click_xy" and normalized 0-1000 viewport coordinates (x, y).
+5. Prefer select_option for <select> dropdowns.
+6. If login, CAPTCHA, or an ambiguous choice is required, ask the user briefly. Obey mid-sentence interruptions immediately.`;
+
+export function getLiveSystemInstruction(lang = "zh") {
+  return lang === "en" ? LIVE_SYSTEM_INSTRUCTION_EN : LIVE_SYSTEM_INSTRUCTION_ZH;
+}
+
+const LIVE_SYSTEM_INSTRUCTION = LIVE_SYSTEM_INSTRUCTION_ZH;
 
 export const LIVE_TOOL_DECLARATIONS = [
   {
     name: "get_page_state",
-    description: "获取当前活动浏览器标签页的网址、标题、正文摘要、视频状态、可交互元素编号列表（含下拉框选项）以及该网站的历史成功经验。",
+    description: "获取当前活动浏览器标签页的网址、标题、正文摘要、视频状态、可交互元素编号列表（含 [IFRAME] 子帧与下拉框选项）以及该网站的历史成功经验。",
     parameters: {
       type: "OBJECT",
       properties: {}
@@ -61,12 +77,20 @@ export const LIVE_TOOL_DECLARATIONS = [
       properties: {
         action_type: {
           type: "STRING",
-          enum: ["click", "hover", "type", "select_option", "scroll", "press_key", "wait"],
-          description: "动作类型：click点击、hover悬停展开菜单、type输入文字、select_option选择下拉框选项、scroll滚动、press_key按键、wait短等待"
+          enum: ["click", "click_xy", "hover", "type", "select_option", "scroll", "press_key", "wait"],
+          description: "动作类型：click按编号点击、click_xy按画面归一化坐标(0~1000)点击、hover悬停展开菜单、type输入文字、select_option选择下拉框选项、scroll滚动、press_key按键、wait短等待"
         },
         element_id: {
           type: "INTEGER",
-          description: "click/hover/type/select_option 必填，对应元素列表中的数字编号"
+          description: "click/hover/type/select_option 必填，对应元素列表中的数字编号（含 [IFRAME] 元素）"
+        },
+        x: {
+          type: "INTEGER",
+          description: "仅用于 click_xy：目标在当前视口的归一化横坐标（0=最左，1000=最右）"
+        },
+        y: {
+          type: "INTEGER",
+          description: "仅用于 click_xy：目标在当前视口的归一化纵坐标（0=最顶，1000=最底）"
         },
         value: {
           type: "STRING",
@@ -86,7 +110,7 @@ export const LIVE_TOOL_DECLARATIONS = [
   },
   {
     name: "capture_screen",
-    description: "当纯 DOM 信息不足以判断图标、复杂布局或视频封面时，截取当前浏览器可见画面并作为实时视觉帧查看。",
+    description: "主动截取当前浏览器可见画面并作为实时视觉帧查看，用于确认复杂图标、布局或视频封面。",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -210,8 +234,15 @@ export class GeminiLiveSession {
     this.connected = false;
     this.setupReady = false;
     this.muted = false;
+    this.autoVision = true;
     this.safeMode = true;
     this.currentTabId = null;
+
+    // Event-driven Auto-Vision throttling & frame deduplication
+    this.lastAutoFrameAt = 0;
+    this.lastFrameSig = "";
+    this.autoVisionTimer = null;
+    this.inFlightFrame = false;
 
     // Audio capture (16 kHz upstream)
     this.micStream = null;
@@ -250,6 +281,35 @@ export class GeminiLiveSession {
     this.emit("mute_changed", { muted: this.muted });
   }
 
+  setAutoVision(enabled, { pushImmediately = true } = {}) {
+    this.autoVision = Boolean(enabled);
+    if (this.autoVisionTimer) {
+      clearTimeout(this.autoVisionTimer);
+      this.autoVisionTimer = null;
+    }
+    this.emit("auto_vision_changed", { enabled: this.autoVision });
+    if (this.setupReady) {
+      this.bridge.setLiveWatch?.(this.autoVision)?.catch?.(() => {});
+      if (this.autoVision && pushImmediately) {
+        this.pushScreenFrame("已开启自动看屏", { auto: false, dedupe: false }).catch(() => {});
+      }
+    }
+  }
+
+  notifyPageChanged(reason = "页面变化") {
+    if (!this.setupReady || !this.autoVision) return;
+    if (this.autoVisionTimer) clearTimeout(this.autoVisionTimer);
+
+    const elapsed = Date.now() - this.lastAutoFrameAt;
+    const minCooldownMs = 2600;
+    const delayMs = elapsed >= minCooldownMs ? 420 : Math.max(420, minCooldownMs - elapsed);
+
+    this.autoVisionTimer = setTimeout(() => {
+      this.autoVisionTimer = null;
+      this.pushScreenFrame(reason, { auto: true, dedupe: true }).catch(() => {});
+    }, delayMs);
+  }
+
   resolveConfirmation(approved) {
     if (this.pendingConfirmation) {
       const resolve = this.pendingConfirmation.resolve;
@@ -275,14 +335,18 @@ export class GeminiLiveSession {
     }
 
     this.safeMode = config.safeMode !== false;
+    this.autoVision = config.liveAutoVision !== false;
     this.muted = false;
     this.setupReady = false;
+    this.lastAutoFrameAt = 0;
+    this.lastFrameSig = "";
     this.userCaptionBuf = "";
     this.modelCaptionBuf = "";
     this.sessionSteps = [];
     this.firstUrl = "";
     this.lastUrl = "";
 
+    this.emit("auto_vision_changed", { enabled: this.autoVision });
     this.emit("live_state", { state: "connecting", message: "正在建立实时语音流连接…" });
 
     // 1. Acquire microphone first so user grants permission before opening WS
@@ -334,7 +398,8 @@ export class GeminiLiveSession {
       ws.onopen = () => {
         const setupMsg = buildLiveSetupMessage({
           model: "gemini-live-1",
-          voiceName: config.liveVoice || "Fola"
+          voiceName: config.liveVoice || "Fola",
+          systemInstruction: getLiveSystemInstruction(config.resolvedLang || "zh")
         });
         ws.send(JSON.stringify(setupMsg));
       };
@@ -353,6 +418,13 @@ export class GeminiLiveSession {
                 state: "live",
                 message: `实时语音流已接通（${config.liveVoice || "Fola"}）· 直接说话即可`
               });
+              if (this.autoVision) {
+                this.bridge.setLiveWatch?.(true)?.catch?.(() => {});
+                this.autoVisionTimer = setTimeout(() => {
+                  this.autoVisionTimer = null;
+                  this.pushScreenFrame("初始页面画面", { auto: true, dedupe: false }).catch(() => {});
+                }, 350);
+              }
               resolve();
             }
             return;
@@ -467,22 +539,41 @@ export class GeminiLiveSession {
     return true;
   }
 
-  async pushScreenFrame(note = "用户推送了一张当前屏幕画面") {
+  computeFrameSignature(base64) {
+    if (!base64) return "";
+    const len = base64.length;
+    const mid = Math.floor(len / 2);
+    return `${len}:${base64.slice(0, 64)}:${base64.slice(mid, mid + 64)}:${base64.slice(-64)}`;
+  }
+
+  async pushScreenFrame(note = "用户推送了一张当前屏幕画面", { auto = false, dedupe = false } = {}) {
     if (!this.setupReady || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    const shot = await this.bridge.captureScreenshot();
-    if (!shot || !shot.ok || !shot.base64) return false;
-    this.ws.send(
-      JSON.stringify({
-        realtimeInput: {
-          video: {
-            data: shot.base64,
-            mimeType: shot.mimeType || "image/jpeg"
+    if (this.inFlightFrame) return false;
+    this.inFlightFrame = true;
+    try {
+      const shot = await this.bridge.captureScreenshot();
+      if (!shot || !shot.ok || !shot.base64) return false;
+      const sig = this.computeFrameSignature(shot.base64);
+      if (dedupe && sig && sig === this.lastFrameSig) {
+        return false;
+      }
+      this.lastFrameSig = sig;
+      this.lastAutoFrameAt = Date.now();
+      this.ws.send(
+        JSON.stringify({
+          realtimeInput: {
+            video: {
+              data: shot.base64,
+              mimeType: shot.mimeType || "image/jpeg"
+            }
           }
-        }
-      })
-    );
-    this.emit("live_vision", { reason: note });
-    return true;
+        })
+      );
+      this.emit("live_vision", { reason: note, auto: Boolean(auto) });
+      return true;
+    } finally {
+      this.inFlightFrame = false;
+    }
   }
 
   enqueuePcm24k(base64) {
@@ -633,10 +724,13 @@ export class GeminiLiveSession {
             const state = await this.getCompactStateText();
             this.sessionSteps.push({ type: "navigate", value: url });
             resultPayload = { ok: true, summary: `已跳转到 ${url}`, ...state };
+            if (this.autoVision) {
+              this.notifyPageChanged("跳转后页面");
+            }
           }
         } else if (name === "capture_screen") {
           const reason = args.reason || "查看实时画面";
-          const pushed = await this.pushScreenFrame(reason);
+          const pushed = await this.pushScreenFrame(reason, { auto: false, dedupe: false });
           resultPayload = pushed
             ? { ok: true, summary: "已将当前浏览器可见画面作为实时视频帧发送给你，请直接根据画面判断。" }
             : { ok: false, error: "当前页面无法截图" };
@@ -644,11 +738,19 @@ export class GeminiLiveSession {
           const action = {
             type: args.action_type,
             element_id: args.element_id,
+            x: args.x,
+            y: args.y,
             value: args.value,
             submit: Boolean(args.submit),
             reason: args.reason || args.action_type
           };
-          this.emit("live_tool", { title: `⚡ ${action.reason}`, detail: `${action.type}${action.element_id ? ` [${action.element_id}]` : ""}` });
+          const detailSuffix =
+            action.type === "click_xy"
+              ? ` (${action.x},${action.y})`
+              : action.element_id
+                ? ` [${action.element_id}]`
+                : "";
+          this.emit("live_tool", { title: `⚡ ${action.reason}`, detail: `${action.type}${detailSuffix}` });
 
           let bgRes = await this.bridge.executeAction(this.currentTabId, action, this.safeMode);
           let execRes = bgRes && bgRes.ok ? bgRes.result : { executed: false, error: (bgRes && bgRes.error) || "执行失败" };
@@ -673,6 +775,9 @@ export class GeminiLiveSession {
           }
 
           const state = await this.getCompactStateText();
+          if (this.autoVision && execRes && execRes.executed && (execRes.urlChanged || execRes.domChanged)) {
+            this.notifyPageChanged("操作后页面更新");
+          }
           resultPayload = {
             ok: Boolean(execRes && execRes.executed),
             summary: execRes?.summary || execRes?.error || "完成",
@@ -709,6 +814,10 @@ export class GeminiLiveSession {
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
+    }
+    if (this.autoVisionTimer) {
+      clearTimeout(this.autoVisionTimer);
+      this.autoVisionTimer = null;
     }
     this.flushPlayback();
     if (this.processorNode) {
@@ -757,6 +866,8 @@ export class GeminiLiveSession {
     }
     this.connected = false;
     this.setupReady = false;
+    this.lastFrameSig = "";
+    this.bridge.setLiveWatch?.(false)?.catch?.(() => {});
     this.bridge.clearOverlay?.().catch?.(() => {});
     this.emit("level", { level: 0 });
     this.emit("live_state", { state: "idle", message });

@@ -24,21 +24,19 @@ Most browser automation agents take a full-screen screenshot on every single cli
 
 ## Key Features
 
-* **Real-Time Bidirectional Voice Streaming (Gemini Live API)**
+* **Real-Time Bidirectional Voice Streaming + Event-Driven Auto-Vision (Gemini Live API)**
   * Connects directly over WebSocket (`BidiGenerateContent`) to **`gemini-live-1`** — streaming 16 kHz PCM microphone audio upstream and playing gapless 24 kHz natural human voice downstream with live rolling captions.
-  * **Native Instant Barge-In**: Speak at any time while the agent is talking or acting — the server emits `interrupted`, instantly flushing buffered playback so you can redirect tasks mid-sentence.
-  * **Live Voice Audition & Tools**: Built-in one-click voice preview (`Fola`, `Kore`, `Aoede`, `Leda`, `Zephyr`, `Puck`, `Fenrir`) and live browser tools (`get_page_state`, `navigate_to`, `browser_action`, `capture_screen`).
-* **Fast Hybrid Perception & Low-Latency Execution**
-  * **Zero-Screenshot Fast Path**: Extracts compact interactive DOM trees (including open Shadow DOM for sites like YouTube, full `<select>` dropdown options, `[NEW]` delta markers, and readable page digests). Captures compressed viewport screenshots **only on demand** when visual disambiguation or error recovery is needed.
-  * **Event-Driven Settle Detection**: Uses `MutationObserver` and automatic new-tab following instead of blind `sleep()` delays.
-  * **Speculative Multi-Step Batching & Self-Correction**: Runs up to 3 predictable actions per turn locally; aborts immediately and triggers on-demand vision recovery if an expectation isn't met.
-* **Per-Site Path Memory & Zero-Turn Quick Tasks**
-  * Automatically records successful navigation paths per domain in local storage and injects learned hints on future visits to cut down trial-and-error.
-  * Save any workflow as a 1-click Quick Task with an optional starting URL to jump directly to the site without spending Turn 1 on navigation.
-* **Local-First Privacy & Safety Guard**
-  * 100% client-side Manifest V3 extension. Your API keys, memories, and quick tasks stay exclusively in your browser's `chrome.storage.local`.
-  * Built-in **Safe Mode** automatically pauses and asks for confirmation before clicking destructive, payment, or logout actions.
-  * Works with a free **Google Gemini API Key** out of the box (with automatic 503 overload fallback to `gemini-helium`), plus **OpenAI-compatible endpoints** for text mode.
+  * **Event-Driven Continuous Screen Vision**: Zero idle bandwidth while the page is static; automatically throttles, deduplicates, and silently pushes a fresh screen frame whenever you switch tabs, navigate, scroll, or trigger major DOM updates — toggleable anytime right in the Live bar.
+  * **Native Instant Barge-In & Voice Audition**: Interrupt mid-sentence to instantly flush playback; one-click voice preview (`Fola`, `Kore`, `Aoede`, `Leda`, `Zephyr`, `Puck`, `Fenrir`).
+* **Fast Hybrid Perception, `iframe` Piercing & Visual `click_xy` Fallback**
+  * **Zero-Screenshot Fast Path**: Extracts compact interactive DOM trees (open Shadow DOM, **same-origin & cross-origin `<iframe>` aggregation**, full `<select>` dropdown options, `[NEW]` delta markers, and readable page digests).
+  * **Visual Coordinate Fallback (`click_xy`)**: When a target lives inside a `<canvas>`, SVG, or custom video control missing from the DOM list, CapyPilot clicks directly using normalized `0–1000` viewport coordinates (even across Shadow DOM & iframes) with Safe Mode checks intact.
+  * **Event-Driven Settle Detection & Speculative Batching**: Uses `MutationObserver` and automatic new-tab following instead of blind `sleep()` delays, running up to 3 predictable actions per turn with instant self-correction.
+* **Built-In English / Chinese UI Switching**
+  * Automatically follows your browser language (`en` / `zh-CN`) and lets you switch instantly between **English** and **简体中文** in Settings — updating the UI, presets, voice auditions, and Live Voice instructions together.
+* **Per-Site Path Memory, Quick Tasks & Local-First Privacy**
+  * Learns successful navigation paths per domain in `chrome.storage.local` and supports 1-click Quick Tasks with optional zero-turn starting URLs.
+  * Built-in **Safe Mode** pauses before destructive, payment, or sign-out clicks. Works with a free **Google Gemini API Key** (with 503 auto-fallback to `gemini-helium`) or **OpenAI-compatible endpoints**.
 
 ---
 
@@ -58,7 +56,7 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 ### 3. Add Your Free Gemini API Key
 1. Get a free API key at [Google AI Studio](https://aistudio.google.com/apikey).
 2. Click the **Capybara icon** in your browser toolbar to open the Side Panel.
-3. Open **Settings (⚙) → Basic**, paste your API key, and click **Save**.
+3. Open **Settings (⚙) → Basic**, paste your API key (and choose `Language` if desired), and click **Save**.
 4. Click **Live Voice** at the bottom-left to start talking and controlling any tab — or type a command directly!
 
 > **Microphone permission note:** Chrome and Edge sometimes suppress permission prompts inside Side Panels. On your first voice click, the extension automatically opens a one-time helper tab (`mic-permission.html`) — click **Allow** once and it closes automatically.
@@ -70,16 +68,17 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 ```text
 CapyPilot/
 ├── manifest.json          # Manifest V3 config (Chrome & Edge)
-├── background.js          # Service Worker: side panel toggle, new-tab following, on-demand captureVisibleTab
-├── content.js             # Hybrid DOM + Shadow DOM + <select> extractor, MutationObserver settle, comic overlay
-├── live-session.js        # Gemini Live (gemini-live-1) 16kHz/24kHz PCM WebSocket stream, tools & voice previewer
+├── background.js          # Service Worker: side panel, multi-frame iframe routing, live page watcher, captureVisibleTab
+├── content.js             # Hybrid DOM + Shadow DOM + iframe extractor, deep click_xy fallback, MutationObserver settle
+├── live-session.js        # Gemini Live (gemini-live-1) 16kHz/24kHz PCM stream, Auto-Vision dedupe, tools & previewer
 ├── agent-engine.js        # Multi-step speculative batch engine, expectation verification, error recovery & steering
 ├── llm-client.js          # Gemini Interactions API (v1, default gemini-helium + 503 fallback) & OpenAI-compatible client
 ├── site-memory.js         # Per-domain learned path memory & custom quick tasks store
+├── i18n.js                # Lightweight English / Chinese localization (UI, presets, voice auditions & prompts)
 ├── voice-controller.js    # Single-shot 16kHz WAV capture & Web Speech API fallback
-├── tts-controller.js      # Text-mode TTS (Edge Natural Neural voices & Gemini 3.8 TTS / Voice Design)
+├── tts-controller.js      # Text-mode TTS (Browser Natural voices & Gemini 3.8 TTS / Voice Design)
 ├── sidepanel.html/css/js  # High-contrast neo-comic Side Panel UI
-├── mic-permission.html/js # One-time microphone authorization tab
+├── mic-permission.html/js # One-time bilingual microphone authorization tab
 ├── assets/                # Capybara mascot artwork
 ├── icons/                 # 16 / 48 / 128px extension icons
 └── docs/preview.png       # 3-state UI preview screenshot

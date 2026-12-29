@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "CapyPilot",
-  "version": "1.0.0",
-  "description": "Chrome / Edge 侧边栏 AI 浏览器代理：支持 Gemini Live 实时语音流、混合 DOM + 按需视觉感知与站点记忆。",
+  "version": "1.1.0",
+  "description": "Chrome / Edge Side Panel AI browser agent with Gemini Live voice, Auto-Vision, iframe + click_xy fallback, and EN/ZH UI.",
   "permissions": [
     "sidePanel",
     "activeTab",

@@ -1,25 +1,8 @@
 // site-memory.js - Per-domain learned path memory & Custom Quick Tasks store for CapyPilot
 
-export const DEFAULT_QUICK_TASKS = [
-  {
-    id: "preset-bili-fav",
-    title: "B站收藏夹看最新视频",
-    prompt: "进入我的收藏夹，点开最新收藏的第一个视频开始播放",
-    startUrl: "https://www.bilibili.com"
-  },
-  {
-    id: "preset-yt-wl",
-    title: "YouTube 稍后观看",
-    prompt: "进入收藏的播放列表或稍后观看，播放第一个视频",
-    startUrl: "https://www.youtube.com"
-  },
-  {
-    id: "preset-current-entry",
-    title: "当前网页找主要入口",
-    prompt: "在当前网页里帮我找到收藏夹、个人中心或主要栏目入口并点进去",
-    startUrl: ""
-  }
-];
+import { getDefaultQuickTasksForLang } from "./i18n.js";
+
+export const DEFAULT_QUICK_TASKS = getDefaultQuickTasksForLang("zh");
 
 export function normalizeHostname(url) {
   try {
@@ -132,7 +115,7 @@ export class SiteMemoryStore {
   }
 
   // --- Custom Quick Tasks ---
-  async getQuickTasks() {
+  async getQuickTasks(lang = "zh") {
     const saved = await this.storage.get(this.TASKS_KEY);
     if (Array.isArray(saved) && saved.length > 0) {
       return saved;
@@ -142,7 +125,7 @@ export class SiteMemoryStore {
       await this.storage.set(this.TASKS_KEY, legacy);
       return legacy;
     }
-    return DEFAULT_QUICK_TASKS.map((t) => ({ ...t }));
+    return getDefaultQuickTasksForLang(lang).map((t) => ({ ...t }));
   }
 
   async saveQuickTasks(tasks) {

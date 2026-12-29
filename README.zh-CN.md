@@ -24,21 +24,19 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 
 ## 核心特性
 
-* **真正双向实时语音流（Gemini Live API）**
+* **双向实时语音流 + 事件驱动「持续看屏」（Gemini Live API）**
   * 通过 WebSocket（`BidiGenerateContent`）直连 **`gemini-live-1`**，16 kHz PCM 麦克风持续推流 + 24 kHz 真人语音无缝流式回放 + 实时滚动字幕。
-  * **原生随时打断**：助手说话或执行操作期间随时开口插话，服务端发出 `interrupted` 信号瞬间清空播报队列并响应新指令。
-  * **内置人声试听与实时工具**：支持一键试听预置人声（`Fola` / `Kore` / `Aoede` / `Leda` / `Zephyr` / `Puck` / `Fenrir`），通话中直接调用 `get_page_state`、`navigate_to`、`browser_action`、`capture_screen` 操控当前网页。
-* **高效混合感知与低延迟执行**
-  * **默认 0 截图极速模式**：直接提取页面可交互 DOM（支持穿透 YouTube 等站点的 Shadow DOM、读取 `<select>` 下拉框全部选项、标记 `[NEW]` 新增元素与正文摘要），仅在视觉歧义或执行纠错时才按需截取压缩画面。
-  * **事件驱动感知**：基于 `MutationObserver` 判断页面稳定并自动跟随新开标签页，拒绝盲目死等。
-  * **多步批执行与实时纠错**：单轮可连跑最多 3 个确定动作，减少模型往返；偏离预期立刻刹车并自动切入视觉兜底纠偏。
-* **站点路径记忆 & 一键快捷任务**
-  * 每次任务成功完成后按域名自动沉淀成功路径，下次在同一站点自动复用经验，减少试错。
-  * 支持将常用操作存为一键快捷任务，配置起始网址后可跳过首轮模型推理直接跳转。
-* **本地隐私与安全守门员**
-  * 纯前端 Manifest V3 扩展，API Key、站点记忆与快捷任务全部仅保存在你本地浏览器的 `chrome.storage.local`。
-  * 内置 **安全模式**：遇到删除、取消收藏、支付、退出登录等敏感操作自动暂停等待手动确认。
-  * 申请免费 **Google Gemini API Key** 即可起步（自带 503 高峰拥堵自动回退 `gemini-helium`），文字模式同时支持 **OpenAI 兼容接口**。
+  * **事件驱动自动看屏**：页面静止时 0 流量；切标签页、网址跳转、页面滚动或大幅界面更新时自动节流、去重并静默推送一帧画面，通话条里随时一键开关。
+  * **原生随时打断 & 一键试听**：说话或执行期间随时插话瞬间清空播报队列，支持一键试听预置人声（`Fola` / `Kore` / `Aoede` / `Leda` / `Zephyr` / `Puck` / `Fenrir`）。
+* **混合感知、`iframe` 穿透与视觉坐标点击兜底（`click_xy`）**
+  * **默认 0 截图极速路径**：直接提取可交互 DOM（支持穿透 Shadow DOM、**同源与跨域 `<iframe>` 多帧汇总**、`<select>` 下拉框选项、`[NEW]` 新增标记与正文摘要）。
+  * **视觉坐标点击兜底（`click_xy`）**：面对 Canvas、复杂图标或自定义播放器等 DOM 列表里找不到的元素，直接按 `0~1000` 视口归一化坐标穿透点击，并保留安全模式二次确认。
+  * **事件驱动稳态检测 & 多步批执行**：基于 `MutationObserver` 判断页面稳定并自动跟随新开标签页，单轮连跑最多 3 个动作，偏离预期自动纠错。
+* **内置中 / 英文界面一键切换**
+  * 默认自动跟随浏览器语言，并支持在 **设置 → 常用** 中实时切换 **简体中文 / English**，界面文案、快捷预设、语音试听与实时语音人设同步生效。
+* **站点路径记忆、快捷任务与本地隐私安全**
+  * 按域名在本地 `chrome.storage.local` 沉淀成功路径，支持自定义一键快捷任务（配起始网址可跳过首轮推理直接跳转）。
+  * 内置 **安全模式**：遇到删除、取消收藏、支付、退出登录等敏感操作自动暂停确认。免费 **Google Gemini API Key** 即可起步（自带 503 拥堵回退 `gemini-helium`），文字模式同时支持 **OpenAI 兼容接口**。
 
 ---
 
@@ -58,8 +56,8 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 ### 3. 填入免费 Gemini API Key
 1. 访问 [Google AI Studio](https://aistudio.google.com/apikey) 免费获取 Gemini API Key。
 2. 点击浏览器右上角的 **卡皮巴拉图标** 打开侧边栏。
-3. 打开 **设置（⚙）→ 常用**，粘贴 API Key 并点击 **保存设置**。
-4. 点击左下角 **「实时语音」** 即可像打电话一样边聊边控制网页，也可以直接输入文字指令！
+3. 打开 **设置（⚙）→ 常用**，粘贴 API Key（也可随时切换 中 / En 界面语言）并点击 **保存设置**。
+4. 点击左下角 **「实时语音」** 即可边聊边看屏操控网页，也可以直接输入文字指令！
 
 > **麦克风权限说明**：Edge / Chrome 侧边栏有时不会直接弹出麦克风授权框。首次点语音时插件会自动打开一次性授权页（`mic-permission.html`），点一次 **允许** 后会自动关闭并永久生效。
 
@@ -70,16 +68,17 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 ```text
 CapyPilot/
 ├── manifest.json          # Manifest V3 配置（Chrome / Edge 通用）
-├── background.js          # Service Worker：侧边栏开关、跨标签页跟随、按需截屏
-├── content.js             # DOM + Shadow DOM + <select> 感知、MutationObserver 稳态检测、卡通高亮框
-├── live-session.js        # Gemini Live (gemini-live-1) 16kHz/24kHz PCM 双向语音流、工具调用与人声试听
+├── background.js          # Service Worker：侧边栏、跨 iframe 聚合路由、页面变化监听与按需截屏
+├── content.js             # DOM + Shadow DOM + iframe 感知、click_xy 坐标点击兜底与稳态检测
+├── live-session.js        # Gemini Live (gemini-live-1) 双向语音流、自动看屏去重与人声试听
 ├── agent-engine.js        # 文字模式调度引擎：多步批执行、预期校验、自动视觉纠错与中途打断
 ├── llm-client.js          # Gemini Interactions API（v1，默认 gemini-helium + 503 兜底）& OpenAI 兼容适配
 ├── site-memory.js         # 按域名站点路径记忆 & 自定义快捷任务存储
+├── i18n.js                # 轻量中 / 英文国际化模块（界面、预设、语音试听与人设）
 ├── voice-controller.js    # 单句 16kHz WAV 录音 & Web Speech 备用识别
 ├── tts-controller.js      # 文字模式语音播报（Edge 微软自然语音 & Gemini 3.8 TTS / 自定义捏音色）
 ├── sidepanel.html/css/js  # 高对比度卡通风侧边栏界面
-├── mic-permission.html/js # 侧边栏麦克风一次性授权引导页
+├── mic-permission.html/js # 中英双语麦克风一次性授权引导页
 ├── assets/                # 卡皮巴拉吉祥物素材
 ├── icons/                 # 16 / 48 / 128px 扩展图标
 └── docs/preview.png       # 界面三态预览图

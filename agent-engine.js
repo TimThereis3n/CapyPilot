@@ -51,13 +51,14 @@ export function formatSnapshotForPrompt(snapshot) {
 
   for (const el of els) {
     const newTag = el.isNew ? "[NEW] " : "";
+    const frameTag = el.inIframe ? "[IFRAME] " : "";
     const valPart = el.value ? ` val="${el.value}"` : "";
     const checkedPart = typeof el.checked === "boolean" ? ` checked=${el.checked}` : "";
     const optPart = Array.isArray(el.options) && el.options.length > 0
       ? ` options=[${el.options.join("|")}]`
       : "";
     const hrefPart = el.href ? ` href="${el.href}"` : "";
-    lines.push(`[${el.id}] ${newTag}<${el.tag}> "${el.text}"${valPart}${checkedPart}${optPart}${hrefPart} @${el.x},${el.y}`);
+    lines.push(`[${el.id}] ${newTag}${frameTag}<${el.tag}> "${el.text}"${valPart}${checkedPart}${optPart}${hrefPart} @${el.x},${el.y}`);
   }
 
   return lines.join("\n");

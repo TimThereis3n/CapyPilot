@@ -895,6 +895,7 @@ select:focus {
 
 .strip-icon-btn:hover { background: var(--sunny-soft); }
 .strip-icon-btn.muted { background: var(--coral-soft); color: #991b1b; }
+.strip-icon-btn.vision-on { background: var(--sunny); color: var(--ink); }
 
 .strip-text-btn {
   height: 26px;

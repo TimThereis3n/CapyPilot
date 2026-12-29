@@ -1,20 +1,23 @@
-// sidepanel.js - UI Controller for CapyPilot v1.0 (Distilled Operate-Mode UI)
+// sidepanel.js - UI Controller for CapyPilot v1.1 (Bilingual + Event-Driven Live Vision + iframe/click_xy)
 // Connects Side Panel UI, Gemini Live Bidirectional Voice Stream, Push-to-Talk,
-// Edge Natural & Gemini 3.8 TTS, Quick Tasks, Site Memory, and CapyPilotAgentEngine.
+// Edge Natural & Gemini 3.8 TTS, Quick Tasks, Site Memory, i18n, and CapyPilotAgentEngine.
 
 import { CapyPilotAgentEngine } from "./agent-engine.js";
 import { SiteMemoryStore } from "./site-memory.js";
 import { VoiceController } from "./voice-controller.js";
 import { TtsPlayer, createGeminiDesignedVoice } from "./tts-controller.js";
 import { GeminiLiveSession, LiveVoicePreviewer } from "./live-session.js";
+import { resolveLang, t, applyStaticI18n } from "./i18n.js";
 
 const DEFAULT_CONFIG = {
+  lang: "auto",
   provider: "gemini",
   apiKey: "",
   baseUrl: "https://api.openai.com/v1",
   model: "gemini-helium",
   visionMode: "auto",
   liveVoice: "Fola",
+  liveAutoVision: true,
   voiceEngine: "native_gemini",
   ttsEnabled: false,
   ttsEngine: "edge_natural",
@@ -54,6 +57,7 @@ const memoryList = document.getElementById("memoryList");
 const clearMemoryBtn = document.getElementById("clearMemoryBtn");
 
 // Settings elements
+const languageSelect = document.getElementById("languageSelect");
 const providerSelect = document.getElementById("providerSelect");
 const apiKeyInput = document.getElementById("apiKeyInput");
 const baseUrlField = document.getElementById("baseUrlField");
@@ -64,6 +68,7 @@ const visionModeSelect = document.getElementById("visionModeSelect");
 const liveVoiceSelect = document.getElementById("liveVoiceSelect");
 const previewLiveVoiceBtn = document.getElementById("previewLiveVoiceBtn");
 const liveVoiceStatus = document.getElementById("liveVoiceStatus");
+const liveAutoVisionCheckbox = document.getElementById("liveAutoVisionCheckbox");
 const voiceEngineSelect = document.getElementById("voiceEngineSelect");
 const ttsCheckbox = document.getElementById("ttsCheckbox");
 const ttsConfigBox = document.getElementById("ttsConfigBox");
@@ -115,6 +120,8 @@ const sendBtn = document.getElementById("sendBtn");
 const stopBtn = document.getElementById("stopBtn");
 
 let currentConfig = { ...DEFAULT_CONFIG };
+let activeLang = resolveLang("auto");
+let currentUiState = "idle";
 const memoryStore = new SiteMemoryStore();
 const ttsPlayer = new TtsPlayer();
 const livePreviewer = new LiveVoicePreviewer();
@@ -123,6 +130,30 @@ let activeUserCaption = null;
 let activeModelCaption = null;
 let liveActionCount = 0;
 let liveShotCount = 0;
+
+function tr(key, vars = {}) {
+  return t(activeLang, key, vars);
+}
+
+function syncVisionToggleUI(enabled) {
+  liveVisionBtn.classList.toggle("vision-on", Boolean(enabled));
+  liveVisionBtn.title = enabled ? tr("live_vision_on_title") : tr("live_vision_off_title");
+}
+
+function applyLanguage(pref) {
+  activeLang = resolveLang(pref);
+  applyStaticI18n(document, activeLang);
+  syncProviderUI();
+  syncVisionToggleUI(liveSession.autoVision);
+  if (liveSession.isActive) {
+    livePill.textContent = tr("live_label_active", { voice: currentConfig.liveVoice || "Fola" });
+    updateLiveStats();
+  } else {
+    setStatus(currentUiState, currentUiState === "waiting_user" && !currentConfig.apiKey ? tr("status_need_key") : tr("status_ready"));
+  }
+  populateEdgeVoices();
+  renderLibrary();
+}
 
 const SVG_ARROW_RIGHT = `<svg class="preset-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
 const SVG_CLOSE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
@@ -147,6 +178,9 @@ const browserBridge = {
   },
   clearOverlay(tabId) {
     return chrome.runtime.sendMessage({ type: "BG_CLEAR_OVERLAY", tabId });
+  },
+  setLiveWatch(enabled) {
+    return chrome.runtime.sendMessage({ type: "BG_SET_LIVE_WATCH", enabled: Boolean(enabled) });
   }
 };
 
@@ -172,27 +206,35 @@ function updateMetrics(metrics) {
   }
   const parts = [];
   if (ms > 0) parts.push(`${(ms / 1000).toFixed(1)}s`);
-  parts.push(`${calls} 轮`);
-  parts.push(`${actions} 动作`);
-  parts.push(`${shots} 截图`);
+  parts.push(tr("stats_turns", { calls }));
+  parts.push(tr("stats_actions", { actions }));
+  parts.push(tr("stats_shots", { shots }));
   renderStatsStrip(parts.join(" · "));
 }
 
 function updateLiveStats() {
-  renderStatsStrip(`Live 语音流 · ${currentConfig.liveVoice || "Fola"} · ${liveActionCount} 动作 · ${liveShotCount} 画面`);
+  renderStatsStrip(
+    tr("stats_live", {
+      voice: currentConfig.liveVoice || "Fola",
+      actions: liveActionCount,
+      shots: liveShotCount,
+      auto: liveSession.autoVision ? tr("stats_live_auto_tag") : ""
+    })
+  );
 }
 
 function setStatus(state, message) {
-  statusText.textContent = message || "就绪";
+  currentUiState = state || "idle";
+  statusText.textContent = message || tr("status_ready");
   statusDot.className = "status-dot";
   if (state === "live") {
     statusDot.classList.add("listening");
     stopBtn.classList.add("hidden");
-    promptInput.placeholder = "通话中可随时开口，或输入网址/文字补充…";
+    promptInput.placeholder = tr("ph_prompt_live");
   } else if (state === "running" || state === "thinking") {
     statusDot.classList.add("running");
     stopBtn.classList.remove("hidden");
-    promptInput.placeholder = "执行中：直接发送新指令即可中途改道…";
+    promptInput.placeholder = tr("ph_prompt_running");
   } else if (state === "listening") {
     statusDot.classList.add("listening");
     stopBtn.classList.remove("hidden");
@@ -200,7 +242,7 @@ function setStatus(state, message) {
     if (state === "error") statusDot.classList.add("error");
     if (state === "waiting_user" || state === "confirm") statusDot.classList.add("warn");
     stopBtn.classList.add("hidden");
-    promptInput.placeholder = "输入网页指令，或点左下角开启实时语音…";
+    promptInput.placeholder = tr("ph_prompt_idle");
   }
 }
 
@@ -233,7 +275,7 @@ function appendMessage({ role = "assistant", label = "", text = "", savePrompt =
       const saveBtn = document.createElement("button");
       saveBtn.className = "save-quick-link";
       saveBtn.type = "button";
-      saveBtn.textContent = "存为快捷";
+      saveBtn.textContent = tr("btn_save_quick");
       saveBtn.addEventListener("click", async () => {
         const tabRes = await browserBridge.getActiveTab().catch(() => null);
         const url = tabRes?.tab?.url && /^https?:\/\//i.test(tabRes.tab.url) ? tabRes.tab.url : "";
@@ -242,7 +284,7 @@ function appendMessage({ role = "assistant", label = "", text = "", savePrompt =
           prompt: savePrompt,
           startUrl: url
         });
-        saveBtn.textContent = "已收藏";
+        saveBtn.textContent = tr("btn_saved_quick");
         saveBtn.disabled = true;
         await renderLibrary();
       });
@@ -285,7 +327,7 @@ function updateLiveCaption(kind, text, finalize = false) {
   if (!holder) {
     holder = appendMessage({
       role: isUser ? "user" : "assistant",
-      label: isUser ? "你 · 语音" : `CapyPilot · ${currentConfig.liveVoice || "Fola"}`,
+      label: isUser ? tr("msg_you_voice") : `CapyPilot · ${currentConfig.liveVoice || "Fola"}`,
       text
     });
     if (isUser) activeUserCaption = holder;
@@ -351,9 +393,11 @@ const liveSession = new GeminiLiveSession({
         liveCallBtn.classList.toggle("hidden", isLive);
         pttBtn.classList.toggle("hidden", isLive);
         liveCallBtn.classList.toggle("active", isConnecting);
-        liveCallText.textContent = isConnecting ? "连接中…" : "实时语音";
-        livePill.textContent = isLive ? `通话中 · ${currentConfig.liveVoice || "Fola"}` : "正在连接…";
-        setStatus(isLive ? "live" : isConnecting ? "thinking" : "idle", isLive ? "实时语音中" : evt.message);
+        liveCallText.textContent = isConnecting ? tr("status_connecting") : tr("btn_live_call");
+        livePill.textContent = isLive
+          ? tr("live_label_active", { voice: currentConfig.liveVoice || "Fola" })
+          : tr("live_label_connecting");
+        setStatus(isLive ? "live" : isConnecting ? "thinking" : "idle", isLive ? tr("status_live") : evt.message);
         if (isLive) {
           liveActionCount = 0;
           liveShotCount = 0;
@@ -366,6 +410,10 @@ const liveSession = new GeminiLiveSession({
         }
         break;
       }
+      case "auto_vision_changed":
+        syncVisionToggleUI(evt.enabled);
+        if (liveSession.isActive) updateLiveStats();
+        break;
       case "level":
         liveMeterBar.style.width = `${Math.round((evt.level || 0) * 100)}%`;
         break;
@@ -386,7 +434,7 @@ const liveSession = new GeminiLiveSession({
         updateLiveCaption("model", evt.text, true);
         break;
       case "live_interrupted":
-        appendTrace("已打断，正在听你说话", "steer");
+        appendTrace(tr("trace_interrupted"), "steer");
         break;
       case "live_tool":
         liveActionCount += 1;
@@ -396,16 +444,26 @@ const liveSession = new GeminiLiveSession({
       case "live_vision":
         liveShotCount += 1;
         updateLiveStats();
-        appendTrace(`已推送实时画面 · ${evt.reason}`, "warn");
+        // Keep silent auto-pushed frames quiet in timeline; only show manual/tool-triggered frames
+        if (!evt.auto) {
+          appendTrace(tr("trace_vision_pushed", { reason: evt.reason }), "warn");
+        }
         break;
       case "confirm_required":
-        confirmDesc.textContent = `确认点击「${evt.targetLabel}」（${evt.action.reason}）？`;
+        confirmDesc.textContent = tr("confirm_desc", { target: evt.targetLabel, reason: evt.action.reason });
         confirmCard.classList.remove("hidden");
         break;
       case "live_log":
         appendTrace(`${evt.title} · ${evt.detail}`, evt.level || "");
         break;
     }
+  }
+});
+
+// Listen for event-driven page/tab changes broadcast by background.js during Live calls
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.type === "BG_LIVE_PAGE_EVENT") {
+    liveSession.notifyPageChanged(msg.reason || "页面变化");
   }
 });
 
@@ -535,18 +593,19 @@ function populateEdgeVoices() {
   autoOpt.value = "";
   const best = voices[0];
   autoOpt.textContent = best
-    ? `自动优选（${best.name.replace(/^Microsoft\s+/i, "").slice(0, 26)}）`
-    : "自动优选微软自然中文音色";
+    ? `${tr("voice_auto_voice")} (${best.name.replace(/^Microsoft\s+/i, "").slice(0, 22)})`
+    : tr("voice_auto_voice");
   edgeVoiceSelect.appendChild(autoOpt);
 
-  const zhVoices = voices.filter((v) => /^zh/i.test(v.lang || "")).slice(0, 25);
-  const displayList = zhVoices.length > 0 ? zhVoices : voices.slice(0, 15);
+  const langPrefix = activeLang === "en" ? /^en/i : /^zh/i;
+  const preferredVoices = voices.filter((v) => langPrefix.test(v.lang || "")).slice(0, 25);
+  const displayList = preferredVoices.length > 0 ? preferredVoices : voices.slice(0, 15);
   displayList.forEach((v) => {
     const opt = document.createElement("option");
     opt.value = v.name;
     const isNatural = /natural/i.test(v.name);
-    const shortName = v.name.replace(/^Microsoft\s+/i, "").replace(/\s*-\s*Chinese.*$/i, "");
-    opt.textContent = `${shortName}${isNatural ? " · 自然" : ""} (${v.lang})`;
+    const shortName = v.name.replace(/^Microsoft\s+/i, "").replace(/\s*-\s*(Chinese|English).*$/i, "");
+    opt.textContent = `${shortName}${isNatural ? (activeLang === "en" ? " · Natural" : " · 自然") : ""} (${v.lang})`;
     edgeVoiceSelect.appendChild(opt);
   });
 
@@ -562,50 +621,50 @@ if (typeof window !== "undefined" && window.speechSynthesis) {
 
 // --- Quick Tasks & Site Memory ---
 async function renderLibrary() {
-  const tasks = await memoryStore.getQuickTasks();
+  const tasks = await memoryStore.getQuickTasks(activeLang);
   const memories = await memoryStore.getAllMemories();
 
   // Minimal empty-state task rows
   emptyPresets.innerHTML = "";
-  tasks.slice(0, 4).forEach((t) => {
+  tasks.slice(0, 4).forEach((task) => {
     const btn = document.createElement("button");
     btn.className = "preset-row";
     btn.type = "button";
     const span = document.createElement("span");
-    span.textContent = t.title.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+/u, "") || t.title;
+    span.textContent = task.title.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+/u, "") || task.title;
     btn.appendChild(span);
     btn.insertAdjacentHTML("beforeend", SVG_ARROW_RIGHT);
-    btn.title = t.prompt;
-    btn.addEventListener("click", () => runQuickTask(t));
+    btn.title = task.prompt;
+    btn.addEventListener("click", () => runQuickTask(task));
     emptyPresets.appendChild(btn);
   });
 
   // Quick tasks sheet list
   quickTasksList.innerHTML = "";
   if (tasks.length === 0) {
-    quickTasksList.innerHTML = `<div class="empty-mini">暂无快捷任务，点右上角「新建」或消息旁的「存为快捷」。</div>`;
+    quickTasksList.innerHTML = `<div class="empty-mini">${tr("empty_tasks")}</div>`;
   } else {
-    tasks.forEach((t) => {
+    tasks.forEach((task) => {
       const row = document.createElement("div");
       row.className = "list-item";
 
       const main = document.createElement("div");
       main.className = "list-item-main";
       main.innerHTML = `<div class="list-item-title"></div><div class="list-item-sub"></div>`;
-      main.querySelector(".list-item-title").textContent = t.title.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+/u, "") || t.title;
-      main.querySelector(".list-item-sub").textContent = `${t.startUrl ? `${t.startUrl} · ` : ""}${t.prompt}`;
+      main.querySelector(".list-item-title").textContent = task.title.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+/u, "") || task.title;
+      main.querySelector(".list-item-sub").textContent = `${task.startUrl ? `${task.startUrl} · ` : ""}${task.prompt}`;
       main.addEventListener("click", () => {
         closeSheets();
-        runQuickTask(t);
+        runQuickTask(task);
       });
 
       const del = document.createElement("button");
       del.className = "del-btn";
       del.type = "button";
       del.innerHTML = SVG_CLOSE;
-      del.title = "删除";
+      del.title = activeLang === "en" ? "Delete" : "删除";
       del.addEventListener("click", async () => {
-        await memoryStore.deleteQuickTask(t.id);
+        await memoryStore.deleteQuickTask(task.id);
         await renderLibrary();
       });
 
@@ -619,7 +678,7 @@ async function renderLibrary() {
   memoryList.innerHTML = "";
   const hosts = Object.keys(memories);
   if (hosts.length === 0) {
-    memoryList.innerHTML = `<div class="empty-mini">暂无记忆。完成网页操作后会自动记录常用入口路径。</div>`;
+    memoryList.innerHTML = `<div class="empty-mini">${tr("empty_memory")}</div>`;
   } else {
     hosts.forEach((host) => {
       const items = Array.isArray(memories[host]) ? memories[host] : [];
@@ -632,7 +691,7 @@ async function renderLibrary() {
       main.className = "list-item-main";
       const title = document.createElement("div");
       title.className = "list-item-title";
-      title.textContent = `${host} (${items.length})`;
+      title.textContent = `${host} (${tr("memory_count", { n: items.length })})`;
       main.appendChild(title);
 
       items.slice(0, 2).forEach((it) => {
@@ -646,7 +705,7 @@ async function renderLibrary() {
       del.className = "del-btn";
       del.type = "button";
       del.innerHTML = SVG_CLOSE;
-      del.title = `清除 ${host}`;
+      del.title = activeLang === "en" ? `Clear ${host}` : `清除 ${host}`;
       del.addEventListener("click", async () => {
         await memoryStore.deleteHostMemory(host);
         await renderLibrary();
@@ -679,11 +738,15 @@ function runQuickTask(task) {
   if (!currentConfig.apiKey) {
     openSettingsSheet();
     apiKeyInput.focus();
-    setStatus("waiting_user", "请先填写 API Key");
+    setStatus("waiting_user", tr("status_enter_key"));
     return;
   }
   if (liveSession.isActive) {
-    const msg = task.startUrl ? `请先打开 ${task.startUrl}，然后${task.prompt}` : task.prompt;
+    const msg = task.startUrl
+      ? activeLang === "en"
+        ? `Open ${task.startUrl}, then ${task.prompt}`
+        : `请先打开 ${task.startUrl}，然后${task.prompt}`
+      : task.prompt;
     liveSession.sendText(msg);
     return;
   }
@@ -698,9 +761,7 @@ function syncProviderUI() {
   baseUrlField.classList.toggle("hidden", !isOpenAI);
   geminiModelSelect.classList.toggle("hidden", isOpenAI);
   openaiModelInput.classList.toggle("hidden", !isOpenAI);
-  apiKeyInput.placeholder = isOpenAI
-    ? "粘贴 OpenAI 兼容 API Key (sk-...)"
-    : "粘贴 Gemini API Key (AIza...)";
+  apiKeyInput.placeholder = isOpenAI ? tr("ph_api_key_openai") : tr("ph_api_key_gemini");
 }
 
 function syncTtsUI() {
@@ -715,6 +776,7 @@ function collectDraftConfig() {
   const provider = providerSelect.value;
   return {
     ...currentConfig,
+    lang: languageSelect.value || "auto",
     provider,
     apiKey: apiKeyInput.value.trim(),
     baseUrl: baseUrlInput.value.trim() || "https://api.openai.com/v1",
@@ -724,13 +786,14 @@ function collectDraftConfig() {
         : geminiModelSelect.value,
     visionMode: visionModeSelect.value,
     liveVoice: liveVoiceSelect.value || "Fola",
+    liveAutoVision: liveAutoVisionCheckbox.checked,
     voiceEngine: voiceEngineSelect.value,
     ttsEnabled: ttsCheckbox.checked,
     ttsEngine: ttsEngineSelect.value,
     edgeVoiceName: edgeVoiceSelect.value,
     ttsRate: Number(ttsRateSelect.value || 1.08),
     geminiTtsVoice: geminiTtsVoiceSelect.value || "Kore",
-    geminiTtsStyle: geminiTtsStyleInput.value.trim() || DEFAULT_CONFIG.geminiTtsStyle,
+    geminiTtsStyle: geminiTtsStyleInput.value.trim() || tr("tts_style_default"),
     geminiCustomVoiceId: geminiCustomVoiceIdInput.value.trim(),
     safeMode: safeModeCheckbox.checked
   };
@@ -748,11 +811,13 @@ async function loadSettings() {
   }
   currentConfig = { ...DEFAULT_CONFIG, ...(savedConfig || {}) };
 
+  languageSelect.value = currentConfig.lang || "auto";
   providerSelect.value = currentConfig.provider || "gemini";
   apiKeyInput.value = currentConfig.apiKey || "";
   baseUrlInput.value = currentConfig.baseUrl || "https://api.openai.com/v1";
   visionModeSelect.value = currentConfig.visionMode || "auto";
   liveVoiceSelect.value = currentConfig.liveVoice || "Fola";
+  liveAutoVisionCheckbox.checked = currentConfig.liveAutoVision !== false;
   voiceEngineSelect.value = currentConfig.voiceEngine || "native_gemini";
   ttsCheckbox.checked = Boolean(currentConfig.ttsEnabled);
   ttsEngineSelect.value = currentConfig.ttsEngine || "edge_natural";
@@ -768,21 +833,28 @@ async function loadSettings() {
     geminiModelSelect.value = currentConfig.model || "gemini-helium";
   }
 
-  populateEdgeVoices();
-  syncProviderUI();
+  liveSession.autoVision = currentConfig.liveAutoVision !== false;
+  applyLanguage(currentConfig.lang || "auto");
   syncTtsUI();
 
   if (!currentConfig.apiKey) {
     openSettingsSheet();
-    setStatus("waiting_user", "待配置 Key");
+    setStatus("waiting_user", tr("status_need_key"));
   }
 }
 
 async function saveSettings() {
   currentConfig = collectDraftConfig();
   await chrome.storage.local.set({ [CONFIG_KEY]: currentConfig });
+  applyLanguage(currentConfig.lang || "auto");
+  if (liveSession.isActive) {
+    liveSession.setAutoVision(currentConfig.liveAutoVision !== false, { pushImmediately: false });
+  } else {
+    liveSession.autoVision = currentConfig.liveAutoVision !== false;
+    syncVisionToggleUI(liveSession.autoVision);
+  }
   closeSheets();
-  setStatus("idle", currentConfig.apiKey ? "就绪" : "待配置 Key");
+  setStatus("idle", currentConfig.apiKey ? tr("status_ready") : tr("status_need_key"));
 }
 
 function submitPrompt(overrideText) {
@@ -792,7 +864,7 @@ function submitPrompt(overrideText) {
   if (!currentConfig.apiKey) {
     openSettingsSheet();
     apiKeyInput.focus();
-    setStatus("waiting_user", "请先填写 API Key");
+    setStatus("waiting_user", tr("status_enter_key"));
     return;
   }
 
@@ -818,15 +890,19 @@ function submitPrompt(overrideText) {
 // --- Event Bindings ---
 promptInput.addEventListener("input", autoResizeInput);
 
+languageSelect.addEventListener("change", () => {
+  applyLanguage(languageSelect.value);
+});
+
 liveCallBtn.addEventListener("click", async () => {
   if (liveSession.isActive) {
-    liveSession.stop("已挂断");
+    liveSession.stop(tr("status_hangup"));
     return;
   }
   if (!currentConfig.apiKey) {
     openSettingsSheet();
     apiKeyInput.focus();
-    setStatus("waiting_user", "请先填写 API Key");
+    setStatus("waiting_user", tr("status_enter_key"));
     return;
   }
   closeSheets();
@@ -835,7 +911,7 @@ liveCallBtn.addEventListener("click", async () => {
   ttsPlayer.stop();
   livePreviewer.stop();
   try {
-    await liveSession.start(currentConfig);
+    await liveSession.start({ ...currentConfig, resolvedLang: activeLang });
   } catch (err) {
     appendMessage({ role: "error", text: err.message || String(err) });
   }
@@ -846,11 +922,15 @@ liveMuteBtn.addEventListener("click", () => {
 });
 
 liveVisionBtn.addEventListener("click", () => {
-  liveSession.pushScreenFrame("当前页面");
+  const next = !liveSession.autoVision;
+  liveSession.setAutoVision(next, { pushImmediately: next });
+  currentConfig.liveAutoVision = next;
+  liveAutoVisionCheckbox.checked = next;
+  appendTrace(next ? tr("trace_auto_vision_on") : tr("trace_auto_vision_off"), next ? "" : "warn");
 });
 
 liveHangupBtn.addEventListener("click", () => {
-  liveSession.stop("已挂断");
+  liveSession.stop(tr("status_hangup"));
 });
 
 providerSelect.addEventListener("change", syncProviderUI);
@@ -863,19 +943,19 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
   ttsPlayer.stop();
   livePreviewer.stop();
   liveVoiceStatus.className = "vd-status";
-  liveVoiceStatus.textContent = `正在试听 ${voiceName}…`;
+  liveVoiceStatus.textContent = tr("preview_loading", { voice: voiceName });
   previewLiveVoiceBtn.disabled = true;
   try {
     // Primary path: lightweight REST TTS (same preset voice catalog, no Live WS quota burn, no WS 1011)
     try {
       await ttsPlayer.speak(
-        "你好，我是 CapyPilot，随时可以帮你操作网页。",
+        tr("preview_phrase_live"),
         {
           ...draft,
           ttsEngine: "gemini_tts",
           geminiTtsVoice: voiceName,
           geminiCustomVoiceId: "",
-          geminiTtsStyle: "自然、简短"
+          geminiTtsStyle: tr("tts_style_default")
         },
         {
           force: true,
@@ -884,7 +964,7 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
           }
         }
       );
-      liveVoiceStatus.textContent = `正在播放 ${voiceName}`;
+      liveVoiceStatus.textContent = tr("preview_playing", { voice: voiceName });
       return;
     } catch (_) {
       // Fallback: direct 1-turn Gemini Live WebSocket audition
@@ -895,7 +975,7 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
           liveVoiceStatus.textContent = msg;
         }
       });
-      liveVoiceStatus.textContent = `正在播放 ${voiceName}`;
+      liveVoiceStatus.textContent = tr("preview_playing", { voice: voiceName });
     }
   } catch (err) {
     liveVoiceStatus.className = "vd-status err";
@@ -907,7 +987,7 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
 
 previewTtsBtn.addEventListener("click", () => {
   const draft = collectDraftConfig();
-  ttsPlayer.speakBrowser("你好，我是 CapyPilot，已经准备好帮你操作网页。", {
+  ttsPlayer.speakBrowser(tr("preview_phrase_edge"), {
     voiceName: draft.edgeVoiceName,
     rate: draft.ttsRate
   });
@@ -916,16 +996,16 @@ previewTtsBtn.addEventListener("click", () => {
 previewGeminiTtsBtn.addEventListener("click", async () => {
   const draft = collectDraftConfig();
   voiceDesignStatus.className = "vd-status";
-  voiceDesignStatus.textContent = "正在生成试听…";
+  voiceDesignStatus.textContent = tr("preview_tts_loading");
   previewGeminiTtsBtn.disabled = true;
   try {
-    await ttsPlayer.speak("你好，我是 CapyPilot，现在这个声音听起来是不是自然多了？", { ...draft, ttsEngine: "gemini_tts" }, {
+    await ttsPlayer.speak(tr("preview_phrase_gemini"), { ...draft, ttsEngine: "gemini_tts" }, {
       force: true,
       onError: (msg) => {
         throw new Error(msg);
       }
     });
-    voiceDesignStatus.textContent = "试听播放中";
+    voiceDesignStatus.textContent = tr("preview_tts_playing");
   } catch (err) {
     voiceDesignStatus.className = "vd-status err";
     voiceDesignStatus.textContent = err.message || String(err);
@@ -938,19 +1018,19 @@ designVoiceBtn.addEventListener("click", async () => {
   const draft = collectDraftConfig();
   const desc = voiceDesignPromptInput.value.trim();
   voiceDesignStatus.className = "vd-status";
-  voiceDesignStatus.textContent = "正在生成专属音色…";
+  voiceDesignStatus.textContent = tr("preview_design_loading");
   designVoiceBtn.disabled = true;
   try {
     const created = await createGeminiDesignedVoice({
       apiKey: draft.apiKey,
       description: desc,
       gender: voiceDesignGenderSelect.value || "female",
-      languageCode: "zh-CN"
+      languageCode: activeLang === "en" ? "en-US" : "zh-CN"
     });
     geminiCustomVoiceIdInput.value = created.id || "";
     currentConfig = collectDraftConfig();
     await chrome.storage.local.set({ [CONFIG_KEY]: currentConfig });
-    voiceDesignStatus.textContent = `已保存音色 ${created.id}`;
+    voiceDesignStatus.textContent = tr("preview_design_saved", { id: created.id });
     if (created.sampleAudio) {
       await ttsPlayer.playBase64Audio(created.sampleAudio);
     }
@@ -965,7 +1045,7 @@ designVoiceBtn.addEventListener("click", async () => {
 clearCustomVoiceBtn.addEventListener("click", () => {
   geminiCustomVoiceIdInput.value = "";
   voiceDesignStatus.className = "vd-status";
-  voiceDesignStatus.textContent = "已切回预设音色";
+  voiceDesignStatus.textContent = tr("preview_design_reset");
 });
 
 settingsToggleBtn.addEventListener("click", () => {
@@ -1037,7 +1117,7 @@ clearBtn.addEventListener("click", () => {
   confirmCard.classList.add("hidden");
   if (!liveSession.isActive) {
     renderStatsStrip("");
-    setStatus("idle", "就绪");
+    setStatus("idle", tr("status_ready"));
   }
 });
 
@@ -1048,7 +1128,7 @@ stopBtn.addEventListener("click", () => {
 });
 
 pttBtn.addEventListener("click", () => {
-  if (liveSession.isActive) liveSession.stop("已切回单句");
+  if (liveSession.isActive) liveSession.stop(tr("status_hangup"));
   ttsPlayer.stop();
   voice.startPushToTalk(currentConfig.voiceEngine || "native_gemini");
 });
