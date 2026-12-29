@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Skydive Mini - 极速网页自动执行助手",
-  "version": "0.3.5",
+  "version": "1.0.0",
   "description": "面向 Edge/Chrome 的 Skydive 风格侧边栏：Gemini Live 真正双向实时语音流与原生打断、边聊边操作网页、下拉框一步选择与站点路径记忆。",
   "permissions": [
     "sidePanel",
