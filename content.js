@@ -211,7 +211,7 @@
   function isLikelyIconToggle(el) {
     if (!el || el.nodeType !== 1) return false;
     const tag = el.tagName.toLowerCase();
-    if (!["span", "i", "em", "b", "div", "button", "a", "svg"].includes(tag)) return false;
+    if (!["span", "i", "em", "b", "div", "button", "a", "svg", "img"].includes(tag)) return false;
     if (el.childElementCount > 2) return false;
     const rect = el.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10 || rect.width > 72 || rect.height > 72) return false;
@@ -221,11 +221,12 @@
     const style = win.getComputedStyle(el);
     const cls = typeof el.className === "string" ? el.className : (el.getAttribute("class") || "");
     const idStr = el.id || "";
-    const hasIconHint = ICON_HINT_RE.test(cls) || ICON_HINT_RE.test(idStr);
+    const srcStr = tag === "img" ? (el.getAttribute("src") || "") : "";
+    const hasIconHint = ICON_HINT_RE.test(cls) || ICON_HINT_RE.test(idStr) || (srcStr && ICON_HINT_RE.test(srcStr));
     const isPointer = style.cursor === "pointer" || tag === "button" || el.hasAttribute("onclick") || el.getAttribute("role") === "button";
 
-    if (tag === "svg") {
-      // Only register standalone clickable SVGs whose immediate parent isn't already a button/a/icon wrapper
+    if (tag === "svg" || tag === "img") {
+      // Only register standalone clickable SVGs/IMGs whose immediate parent isn't already a compact button/a/icon wrapper
       const parent = el.parentElement;
       if (parent && ["button", "a", "span", "i"].includes(parent.tagName.toLowerCase())) {
         const pr = parent.getBoundingClientRect();
@@ -257,7 +258,7 @@
 
   function inferIconContextLabel(el) {
     const isEn = activeLang === "en";
-    const cls = `${typeof el.className === "string" ? el.className : (el.getAttribute("class") || "")} ${el.id || ""}`;
+    const cls = `${typeof el.className === "string" ? el.className : (el.getAttribute("class") || "")} ${el.id || ""} ${el.getAttribute?.("src") || ""}`;
     if (/close|dismiss/i.test(cls)) return isEn ? "Close icon" : "关闭图标";
     if (/hamburger|menu-?btn|nav-?btn/i.test(cls)) return isEn ? "Menu icon" : "菜单图标";
 
@@ -326,7 +327,7 @@
       if ((extraCount >= 110 && iconCount >= 35) || !target.doc) break;
       let extraNodes = [];
       try {
-        extraNodes = target.doc.querySelectorAll("a, div, li, span, i, em, b, button, svg");
+        extraNodes = target.doc.querySelectorAll("a, div, li, span, i, em, b, button, svg, img");
       } catch (_) {
         continue;
       }
@@ -1322,27 +1323,51 @@
   let liveDomTimer = null;
   let livePendingNodes = 0;
   let liveLastNotifiedY = 0;
+  let liveLastNotifiedX = 0;
+  let liveScrollOffsets = new WeakMap();
   let liveLastNotifyAt = 0;
 
   function emitLiveVisualHint(reason) {
     if (!liveWatchEnabled || !IS_TOP_FRAME || document.visibilityState !== "visible") return;
     const now = Date.now();
-    if (now - liveLastNotifyAt < 1800) return;
+    if (now - liveLastNotifyAt < 1600) return;
     liveLastNotifyAt = now;
     try {
       chrome.runtime.sendMessage({ type: "CONTENT_LIVE_VISUAL_HINT", reason }).catch?.(() => {});
     } catch (_) {}
   }
 
-  function onLiveScroll() {
+  function onLiveScroll(ev) {
     if (!liveWatchEnabled) return;
+    const target = ev && ev.target;
+    if (target && target.nodeType === 1 && target.closest && target.closest("#capy-pilot-overlay-root")) return;
+
+    const isWindowScroll =
+      !target || target === document || target === document.documentElement || target === document.body;
+
     if (liveScrollTimer) clearTimeout(liveScrollTimer);
     liveScrollTimer = setTimeout(() => {
-      if (Math.abs(window.scrollY - liveLastNotifiedY) >= 180) {
-        liveLastNotifiedY = window.scrollY;
-        emitLiveVisualHint(activeLang === "en" ? "Page scrolled" : "页面滚动");
+      if (isWindowScroll) {
+        const dy = Math.abs(window.scrollY - liveLastNotifiedY);
+        const dx = Math.abs(window.scrollX - liveLastNotifiedX);
+        if (dy >= 120 || dx >= 120) {
+          liveLastNotifiedY = window.scrollY;
+          liveLastNotifiedX = window.scrollX;
+          emitLiveVisualHint(activeLang === "en" ? "Page scrolled" : "页面滚动");
+        }
+        return;
       }
-    }, 950);
+
+      if (target && target.nodeType === 1 && typeof target.scrollTop === "number") {
+        const prev = liveScrollOffsets.get(target) || { top: 0, left: 0 };
+        const dy = Math.abs(target.scrollTop - prev.top);
+        const dx = Math.abs((target.scrollLeft || 0) - prev.left);
+        if (dy >= 80 || dx >= 80) {
+          liveScrollOffsets.set(target, { top: target.scrollTop, left: target.scrollLeft || 0 });
+          emitLiveVisualHint(activeLang === "en" ? "Container scrolled" : "菜单/列表滚动");
+        }
+      }
+    }, 600);
   }
 
   function setLiveWatchMode(enabled, lang = null) {
@@ -1365,13 +1390,16 @@
         clearTimeout(liveDomTimer);
         liveDomTimer = null;
       }
-      window.removeEventListener("scroll", onLiveScroll, { passive: true });
+      document.removeEventListener("scroll", onLiveScroll, true);
       return;
     }
 
     liveLastNotifiedY = window.scrollY;
+    liveLastNotifiedX = window.scrollX;
+    liveScrollOffsets = new WeakMap();
     livePendingNodes = 0;
-    window.addEventListener("scroll", onLiveScroll, { passive: true });
+    // Capture phase catches scroll events from inner drawers, modals, and sidebars (scroll does not bubble)
+    document.addEventListener("scroll", onLiveScroll, { capture: true, passive: true });
 
     liveWatchObserver = new MutationObserver((mutations) => {
       for (const m of mutations) {
