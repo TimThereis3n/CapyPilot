@@ -18,13 +18,14 @@ const DEFAULT_CONFIG = {
   visionMode: "auto",
   liveVoice: "Fola",
   liveAutoVision: true,
+  liveDesktopAudio: false,
   voiceEngine: "native_gemini",
   ttsEnabled: false,
   ttsEngine: "edge_natural",
   edgeVoiceName: "",
   ttsRate: 1.08,
   geminiTtsVoice: "Kore",
-  geminiTtsStyle: "自然、轻松、像朋友聊天一样简短清晰",
+  geminiTtsStyle: "",
   geminiCustomVoiceId: "",
   safeMode: true,
   maxTurns: 12
@@ -69,6 +70,7 @@ const liveVoiceSelect = document.getElementById("liveVoiceSelect");
 const previewLiveVoiceBtn = document.getElementById("previewLiveVoiceBtn");
 const liveVoiceStatus = document.getElementById("liveVoiceStatus");
 const liveAutoVisionCheckbox = document.getElementById("liveAutoVisionCheckbox");
+const liveDesktopAudioCheckbox = document.getElementById("liveDesktopAudioCheckbox");
 const voiceEngineSelect = document.getElementById("voiceEngineSelect");
 const ttsCheckbox = document.getElementById("ttsCheckbox");
 const ttsConfigBox = document.getElementById("ttsConfigBox");
@@ -135,6 +137,18 @@ function tr(key, vars = {}) {
   return t(activeLang, key, vars);
 }
 
+function getRuntimeConfig(base = currentConfig) {
+  const LEGACY_ZH_STYLE = "自然、轻松、像朋友聊天一样简短清晰";
+  const rawStyle = (base && base.geminiTtsStyle) || "";
+  const effectiveStyle =
+    activeLang === "en" && rawStyle === LEGACY_ZH_STYLE ? "" : rawStyle;
+  return {
+    ...base,
+    geminiTtsStyle: effectiveStyle,
+    resolvedLang: activeLang
+  };
+}
+
 function syncVisionToggleUI(enabled) {
   liveVisionBtn.classList.toggle("vision-on", Boolean(enabled));
   liveVisionBtn.title = enabled ? tr("live_vision_on_title") : tr("live_vision_off_title");
@@ -162,25 +176,25 @@ const SVG_MIC_OFF = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none"
 
 const browserBridge = {
   getActiveTab() {
-    return chrome.runtime.sendMessage({ type: "BG_GET_ACTIVE_TAB" });
+    return chrome.runtime.sendMessage({ type: "BG_GET_ACTIVE_TAB", lang: activeLang });
   },
   getSnapshot(tabId) {
-    return chrome.runtime.sendMessage({ type: "BG_GET_SNAPSHOT", tabId });
+    return chrome.runtime.sendMessage({ type: "BG_GET_SNAPSHOT", tabId, lang: activeLang });
   },
   navigate(url) {
-    return chrome.runtime.sendMessage({ type: "BG_NAVIGATE", url });
+    return chrome.runtime.sendMessage({ type: "BG_NAVIGATE", url, lang: activeLang });
   },
   executeAction(tabId, action, safeMode) {
-    return chrome.runtime.sendMessage({ type: "BG_EXECUTE_ACTION", tabId, action, safeMode });
+    return chrome.runtime.sendMessage({ type: "BG_EXECUTE_ACTION", tabId, action, safeMode, lang: activeLang });
   },
   captureScreenshot() {
-    return chrome.runtime.sendMessage({ type: "BG_CAPTURE_SCREENSHOT" });
+    return chrome.runtime.sendMessage({ type: "BG_CAPTURE_SCREENSHOT", lang: activeLang });
   },
   clearOverlay(tabId) {
-    return chrome.runtime.sendMessage({ type: "BG_CLEAR_OVERLAY", tabId });
+    return chrome.runtime.sendMessage({ type: "BG_CLEAR_OVERLAY", tabId, lang: activeLang });
   },
   setLiveWatch(enabled) {
-    return chrome.runtime.sendMessage({ type: "BG_SET_LIVE_WATCH", enabled: Boolean(enabled) });
+    return chrome.runtime.sendMessage({ type: "BG_SET_LIVE_WATCH", enabled: Boolean(enabled), lang: activeLang });
   }
 };
 
@@ -218,7 +232,8 @@ function updateLiveStats() {
       voice: currentConfig.liveVoice || "Fola",
       actions: liveActionCount,
       shots: liveShotCount,
-      auto: liveSession.autoVision ? tr("stats_live_auto_tag") : ""
+      auto: liveSession.autoVision ? tr("stats_live_auto_tag") : "",
+      desktop: liveSession.desktopAudioActive ? tr("stats_live_desktop_tag") : ""
     })
   );
 }
@@ -282,7 +297,8 @@ function appendMessage({ role = "assistant", label = "", text = "", savePrompt =
         await memoryStore.addQuickTask({
           title: savePrompt.slice(0, 18),
           prompt: savePrompt,
-          startUrl: url
+          startUrl: url,
+          lang: activeLang
         });
         saveBtn.textContent = tr("btn_saved_quick");
         saveBtn.disabled = true;
@@ -414,6 +430,18 @@ const liveSession = new GeminiLiveSession({
         syncVisionToggleUI(evt.enabled);
         if (liveSession.isActive) updateLiveStats();
         break;
+      case "desktop_audio_status":
+        if (evt.active) {
+          appendTrace(tr("trace_desktop_audio_on"));
+        } else if (evt.reason === "no_audio_track") {
+          appendTrace(tr("trace_desktop_audio_no_track"), "warn");
+        } else if (evt.reason === "cancelled") {
+          appendTrace(tr("trace_desktop_audio_cancelled"), "warn");
+        } else if (evt.reason === "ended") {
+          appendTrace(tr("trace_desktop_audio_ended"), "warn");
+        }
+        if (liveSession.isActive) updateLiveStats();
+        break;
       case "level":
         liveMeterBar.style.width = `${Math.round((evt.level || 0) * 100)}%`;
         break;
@@ -463,7 +491,7 @@ const liveSession = new GeminiLiveSession({
 // Listen for event-driven page/tab changes broadcast by background.js during Live calls
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === "BG_LIVE_PAGE_EVENT") {
-    liveSession.notifyPageChanged(msg.reason || "页面变化");
+    liveSession.notifyPageChanged(msg.reason || tr("status_page_changed"));
   }
 });
 
@@ -480,33 +508,33 @@ const engine = new CapyPilotAgentEngine({
         if (evt.state === "done") {
           confirmCard.classList.add("hidden");
           appendMessage({ role: "done", text: evt.message });
-          ttsPlayer.speak(evt.message, currentConfig, {
-            onError: (msg) => appendTrace(`播报已回退为 Edge 音色 · ${msg}`, "warn")
+          ttsPlayer.speak(evt.message, getRuntimeConfig(), {
+            onError: (msg) => appendTrace(tr("trace_tts_fallback", { msg }), "warn")
           });
         } else if (evt.state === "waiting_user") {
           confirmCard.classList.add("hidden");
-          appendMessage({ role: "assistant", label: "需要确认", text: evt.message });
-          ttsPlayer.speak(evt.message, currentConfig);
+          appendMessage({ role: "assistant", label: tr("msg_need_confirm"), text: evt.message });
+          ttsPlayer.speak(evt.message, getRuntimeConfig());
         } else if (evt.state === "error") {
           confirmCard.classList.add("hidden");
           appendMessage({ role: "error", text: evt.message });
         } else if (evt.state === "stopped") {
           confirmCard.classList.add("hidden");
-          appendTrace("已停止执行", "warn");
+          appendTrace(tr("trace_stopped"), "warn");
         }
         break;
 
       case "voice_heard":
-        appendMessage({ role: "user", label: "语音指令", text: evt.text, savePrompt: evt.text });
+        appendMessage({ role: "user", label: tr("msg_voice_cmd"), text: evt.text, savePrompt: evt.text });
         break;
 
       case "memory_saved":
-        appendTrace(`已记住 ${evt.host} 的常用路径`);
+        appendTrace(tr("trace_memory_saved", { host: evt.host }));
         renderLibrary();
         break;
 
       case "vision_triggered":
-        appendTrace(`按需看图纠错 · ${evt.reason}`, "warn");
+        appendTrace(tr("trace_vision_fallback", { reason: evt.reason }), "warn");
         break;
 
       case "plan":
@@ -519,17 +547,17 @@ const engine = new CapyPilotAgentEngine({
         const ok = evt.expectationMet;
         const summary = ok
           ? (evt.result && evt.result.summary) || evt.action.reason
-          : `纠错 · ${evt.action.reason}（${evt.checkReason}）`;
+          : tr("trace_correction", { reason: evt.action.reason, detail: evt.checkReason });
         appendTrace(summary, ok ? "" : "warn");
         break;
       }
 
       case "steer_received":
-        appendTrace(`中途改道 · ${evt.text}`, "steer");
+        appendTrace(tr("trace_steer", { text: evt.text }), "steer");
         break;
 
       case "confirm_required":
-        confirmDesc.textContent = `确认点击「${evt.targetLabel}」（${evt.action.reason}）？`;
+        confirmDesc.textContent = tr("confirm_desc", { target: evt.targetLabel, reason: evt.action.reason });
         confirmCard.classList.remove("hidden");
         break;
 
@@ -549,7 +577,7 @@ const voice = new VoiceController({
     pttBtn.classList.toggle("recording", mode === "ptt");
     voiceMeterWrap.classList.toggle("hidden", mode !== "ptt");
     if (mode === "ptt") {
-      voiceStatusLabel.textContent = "录音中，停顿 1 秒自动发送";
+      voiceStatusLabel.textContent = tr("ptt_pause_to_send");
     }
   },
   onSpeechStart() {
@@ -562,15 +590,15 @@ const voice = new VoiceController({
   onAudioReady(audioObj) {
     if (!currentConfig.apiKey) {
       openSettingsSheet();
-      setStatus("waiting_user", "请先填写 API Key");
+      setStatus("waiting_user", tr("status_enter_key"));
       engine.resumeFromVoicePause();
       return;
     }
     if (engine.running) {
       engine.steer("", audioObj);
     } else {
-      appendTrace(`已发送 ${(audioObj.durationMs / 1000).toFixed(1)}s 语音指令`);
-      engine.run("", currentConfig, { audio: audioObj });
+      appendTrace(tr("trace_audio_sent", { sec: (audioObj.durationMs / 1000).toFixed(1) }));
+      engine.run("", getRuntimeConfig(), { audio: audioObj });
     }
   },
   onTextReady(text) {
@@ -585,7 +613,7 @@ const voice = new VoiceController({
 
 // --- Edge Natural Voices Population ---
 function populateEdgeVoices() {
-  const voices = ttsPlayer.getSortedBrowserVoices();
+  const voices = ttsPlayer.getSortedBrowserVoices(activeLang);
   const prevValue = edgeVoiceSelect.value || currentConfig.edgeVoiceName || "";
   edgeVoiceSelect.innerHTML = "";
 
@@ -752,7 +780,7 @@ function runQuickTask(task) {
   }
   ttsPlayer.stop();
   appendMessage({ role: "user", text: task.prompt });
-  engine.run(task.prompt, currentConfig, { startUrl: task.startUrl || "" });
+  engine.run(task.prompt, getRuntimeConfig(), { startUrl: task.startUrl || "" });
 }
 
 // --- Settings Management ---
@@ -787,13 +815,14 @@ function collectDraftConfig() {
     visionMode: visionModeSelect.value,
     liveVoice: liveVoiceSelect.value || "Fola",
     liveAutoVision: liveAutoVisionCheckbox.checked,
+    liveDesktopAudio: liveDesktopAudioCheckbox.checked,
     voiceEngine: voiceEngineSelect.value,
     ttsEnabled: ttsCheckbox.checked,
     ttsEngine: ttsEngineSelect.value,
     edgeVoiceName: edgeVoiceSelect.value,
     ttsRate: Number(ttsRateSelect.value || 1.08),
     geminiTtsVoice: geminiTtsVoiceSelect.value || "Kore",
-    geminiTtsStyle: geminiTtsStyleInput.value.trim() || tr("tts_style_default"),
+    geminiTtsStyle: geminiTtsStyleInput.value.trim(),
     geminiCustomVoiceId: geminiCustomVoiceIdInput.value.trim(),
     safeMode: safeModeCheckbox.checked
   };
@@ -818,12 +847,18 @@ async function loadSettings() {
   visionModeSelect.value = currentConfig.visionMode || "auto";
   liveVoiceSelect.value = currentConfig.liveVoice || "Fola";
   liveAutoVisionCheckbox.checked = currentConfig.liveAutoVision !== false;
+  liveDesktopAudioCheckbox.checked = Boolean(currentConfig.liveDesktopAudio);
   voiceEngineSelect.value = currentConfig.voiceEngine || "native_gemini";
   ttsCheckbox.checked = Boolean(currentConfig.ttsEnabled);
   ttsEngineSelect.value = currentConfig.ttsEngine || "edge_natural";
   ttsRateSelect.value = String(currentConfig.ttsRate || 1.08);
   geminiTtsVoiceSelect.value = currentConfig.geminiTtsVoice || "Kore";
-  geminiTtsStyleInput.value = currentConfig.geminiTtsStyle || DEFAULT_CONFIG.geminiTtsStyle;
+  const resolvedInitLang = resolveLang(currentConfig.lang || "auto");
+  const LEGACY_ZH_STYLE = "自然、轻松、像朋友聊天一样简短清晰";
+  geminiTtsStyleInput.value =
+    resolvedInitLang === "en" && currentConfig.geminiTtsStyle === LEGACY_ZH_STYLE
+      ? ""
+      : currentConfig.geminiTtsStyle || "";
   geminiCustomVoiceIdInput.value = currentConfig.geminiCustomVoiceId || "";
   safeModeCheckbox.checked = currentConfig.safeMode !== false;
 
@@ -884,7 +919,7 @@ function submitPrompt(overrideText) {
   }
 
   appendMessage({ role: "user", text, savePrompt: text });
-  engine.run(text, currentConfig);
+  engine.run(text, getRuntimeConfig());
 }
 
 // --- Event Bindings ---
@@ -911,7 +946,7 @@ liveCallBtn.addEventListener("click", async () => {
   ttsPlayer.stop();
   livePreviewer.stop();
   try {
-    await liveSession.start({ ...currentConfig, resolvedLang: activeLang });
+    await liveSession.start(getRuntimeConfig());
   } catch (err) {
     appendMessage({ role: "error", text: err.message || String(err) });
   }
@@ -938,7 +973,7 @@ ttsCheckbox.addEventListener("change", syncTtsUI);
 ttsEngineSelect.addEventListener("change", syncTtsUI);
 
 previewLiveVoiceBtn.addEventListener("click", async () => {
-  const draft = collectDraftConfig();
+  const draft = getRuntimeConfig(collectDraftConfig());
   const voiceName = draft.liveVoice || "Fola";
   ttsPlayer.stop();
   livePreviewer.stop();
@@ -971,6 +1006,7 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
       await livePreviewer.preview({
         apiKey: draft.apiKey,
         voiceName,
+        lang: activeLang,
         onStatus: (msg) => {
           liveVoiceStatus.textContent = msg;
         }
@@ -989,12 +1025,13 @@ previewTtsBtn.addEventListener("click", () => {
   const draft = collectDraftConfig();
   ttsPlayer.speakBrowser(tr("preview_phrase_edge"), {
     voiceName: draft.edgeVoiceName,
-    rate: draft.ttsRate
+    rate: draft.ttsRate,
+    lang: activeLang
   });
 });
 
 previewGeminiTtsBtn.addEventListener("click", async () => {
-  const draft = collectDraftConfig();
+  const draft = getRuntimeConfig(collectDraftConfig());
   voiceDesignStatus.className = "vd-status";
   voiceDesignStatus.textContent = tr("preview_tts_loading");
   previewGeminiTtsBtn.disabled = true;
@@ -1025,7 +1062,8 @@ designVoiceBtn.addEventListener("click", async () => {
       apiKey: draft.apiKey,
       description: desc,
       gender: voiceDesignGenderSelect.value || "female",
-      languageCode: activeLang === "en" ? "en-US" : "zh-CN"
+      languageCode: activeLang === "en" ? "en-US" : "zh-CN",
+      lang: activeLang
     });
     geminiCustomVoiceIdInput.value = created.id || "";
     currentConfig = collectDraftConfig();
@@ -1092,7 +1130,8 @@ saveAddTaskBtn.addEventListener("click", async () => {
   await memoryStore.addQuickTask({
     title: taskTitleInput.value.trim(),
     prompt,
-    startUrl: taskUrlInput.value.trim()
+    startUrl: taskUrlInput.value.trim(),
+    lang: activeLang
   });
   taskTitleInput.value = "";
   taskPromptInput.value = "";
@@ -1130,7 +1169,7 @@ stopBtn.addEventListener("click", () => {
 pttBtn.addEventListener("click", () => {
   if (liveSession.isActive) liveSession.stop(tr("status_hangup"));
   ttsPlayer.stop();
-  voice.startPushToTalk(currentConfig.voiceEngine || "native_gemini");
+  voice.startPushToTalk(currentConfig.voiceEngine || "native_gemini", activeLang);
 });
 
 promptInput.addEventListener("keydown", (e) => {

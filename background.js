@@ -27,6 +27,7 @@ const tabFrameElementMaps = new Map();
 
 // Event-driven Live Vision watch state (active only during Live Voice call when Auto-Vision is ON)
 let liveWatchActive = false;
+let currentLang = "zh";
 
 chrome.tabs.onCreated.addListener((tab) => {
   if (tab.openerTabId != null) {
@@ -63,7 +64,11 @@ async function syncTabLiveWatch(tabId, enabled) {
     if (enabled) {
       await ensureContentScript(tabId, false);
     }
-    await chrome.tabs.sendMessage(tabId, { type: "CONTENT_SET_LIVE_WATCH", enabled: Boolean(enabled) }, { frameId: 0 });
+    await chrome.tabs.sendMessage(
+      tabId,
+      { type: "CONTENT_SET_LIVE_WATCH", enabled: Boolean(enabled), lang: currentLang },
+      { frameId: 0 }
+    );
   } catch (_) {
     // Non-scriptable page or closed tab
   }
@@ -74,8 +79,9 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !isScriptableUrl(tab.url)) return;
   syncTabLiveWatch(tab.id, true);
+  const titlePart = (tab.title || "").slice(0, 20) || (currentLang === "en" ? "New tab" : "新页面");
   broadcastLivePageEvent({
-    reason: `切换标签页 · ${(tab.title || "").slice(0, 20) || "新页面"}`,
+    reason: currentLang === "en" ? `Switched tab · ${titlePart}` : `切换标签页 · ${titlePart}`,
     tabId: tab.id,
     url: tab.url,
     title: tab.title || ""
@@ -86,15 +92,16 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (!liveWatchActive || !tab || !tab.active || !isScriptableUrl(tab.url)) return;
   if (changeInfo.status === "complete") {
     syncTabLiveWatch(tabId, true);
+    const titlePart = (tab.title || "").slice(0, 20) || (currentLang === "en" ? "New page" : "新页面");
     broadcastLivePageEvent({
-      reason: `页面加载完成 · ${(tab.title || "").slice(0, 20) || "新页面"}`,
+      reason: currentLang === "en" ? `Page loaded · ${titlePart}` : `页面加载完成 · ${titlePart}`,
       tabId,
       url: tab.url,
       title: tab.title || ""
     });
   } else if (changeInfo.url) {
     broadcastLivePageEvent({
-      reason: "网址切换",
+      reason: currentLang === "en" ? "URL changed" : "网址切换",
       tabId,
       url: changeInfo.url,
       title: tab.title || ""
@@ -239,10 +246,15 @@ async function resolveCrossOriginFrameId(tabId, hitSrc) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
+      if (msg && msg.lang) {
+        currentLang = msg.lang === "en" ? "en" : "zh";
+      }
+      const isEn = currentLang === "en";
+
       if (msg.type === "CONTENT_LIVE_VISUAL_HINT") {
         if (liveWatchActive && sender && sender.tab && sender.tab.active) {
           broadcastLivePageEvent({
-            reason: msg.reason || "页面变化",
+            reason: msg.reason || (isEn ? "Page changed" : "页面变化"),
             tabId: sender.tab.id,
             url: sender.tab.url || "",
             title: sender.tab.title || ""
@@ -272,7 +284,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         let tab = await getActiveTab();
         const url = msg.url;
         if (!url || !/^https?:\/\//i.test(url)) {
-          sendResponse({ ok: false, error: "无效网址，必须以 http:// 或 https:// 开头" });
+          sendResponse({
+            ok: false,
+            error: isEn ? "Invalid URL: must start with http:// or https://" : "无效网址，必须以 http:// 或 https:// 开头"
+          });
           return;
         }
         if (!tab) {
@@ -294,7 +309,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         // Always track the user's currently active tab so new tabs or manual tab switches stay in sync
         const tab = (await getActiveTab()) || (msg.tabId ? await chrome.tabs.get(msg.tabId).catch(() => null) : null);
         if (!tab) {
-          sendResponse({ ok: false, error: "未找到当前活动标签页" });
+          sendResponse({ ok: false, error: isEn ? "No active browser tab found" : "未找到当前活动标签页" });
           return;
         }
         if (!isScriptableUrl(tab.url)) {
@@ -302,13 +317,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ok: true,
             snapshot: {
               url: tab.url || "about:blank",
-              title: tab.title || "浏览器内置页",
+              title: tab.title || (isEn ? "Browser Page" : "浏览器内置页"),
               nonScriptable: true,
               scrollY: 0,
               viewportHeight: 0,
               scrollHeight: 0,
               elements: [],
-              textPreview: "当前是浏览器新标签页或设置页，请先导航到目标网站（例如 https://www.bilibili.com 或 https://www.youtube.com）。"
+              textPreview: isEn
+                ? "This is a browser internal page. Navigate to a website first (e.g. https://www.youtube.com)."
+                : "当前是浏览器新标签页或设置页，请先导航到目标网站（例如 https://www.bilibili.com 或 https://www.youtube.com）。"
             },
             tabId: tab.id
           });
@@ -319,7 +336,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           tab.id,
           {
             type: "CONTENT_EXTRACT_SNAPSHOT",
-            maxElements: msg.maxElements || 110
+            maxElements: msg.maxElements || 110,
+            lang: currentLang
           },
           0
         );
@@ -331,7 +349,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === "BG_EXECUTE_ACTION") {
         const tab = (await getActiveTab()) || (msg.tabId ? await chrome.tabs.get(msg.tabId).catch(() => null) : null);
         if (!tab || !isScriptableUrl(tab.url)) {
-          sendResponse({ ok: false, error: "当前页面无法直接执行页面操作，请先导航到具体网站。" });
+          sendResponse({
+            ok: false,
+            error: isEn
+              ? "Cannot run page actions on this tab. Navigate to a website first."
+              : "当前页面无法直接执行页面操作，请先导航到具体网站。"
+          });
           return;
         }
 
@@ -378,7 +401,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             {
               type: "CONTENT_EXECUTE_ACTION",
               action: dispatchedAction,
-              safeMode: msg.safeMode !== false
+              safeMode: msg.safeMode !== false,
+              lang: currentLang
             },
             targetFrameId
           );
@@ -402,7 +426,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     x: execRes.crossOriginFrameHit.subX,
                     y: execRes.crossOriginFrameHit.subY
                   },
-                  safeMode: msg.safeMode !== false
+                  safeMode: msg.safeMode !== false,
+                  lang: currentLang
                 },
                 subFrameId
               );
@@ -416,6 +441,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (switchedTab) {
             const loaded = await waitForTabComplete(switchedTab.id, 10000);
             await new Promise((r) => setTimeout(r, 350));
+            const titleOrUrl = (loaded && loaded.title) || switchedTab.url;
             sendResponse({
               ok: true,
               result: {
@@ -425,13 +451,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 newTabId: switchedTab.id,
                 newUrl: (loaded && loaded.url) || switchedTab.url,
                 domChanged: true,
-                summary: `已自动切换到新打开的标签页：${(loaded && loaded.title) || switchedTab.url}`
+                summary: isEn ? `Switched to new tab: ${titleOrUrl}` : `已自动切换到新打开的标签页：${titleOrUrl}`
               }
             });
             return;
           }
           const refreshed = await waitForTabComplete(beforeTabId, 10000);
           if (refreshed && refreshed.url !== beforeUrl) {
+            const titleOrUrl = refreshed.title || refreshed.url;
             sendResponse({
               ok: true,
               result: {
@@ -440,7 +467,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 newUrl: refreshed.url,
                 newTabId: beforeTabId,
                 domChanged: true,
-                summary: `页面已跳转到 ${refreshed.title || refreshed.url}`
+                summary: isEn ? `Navigated to ${titleOrUrl}` : `页面已跳转到 ${titleOrUrl}`
               }
             });
             return;
@@ -459,7 +486,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             execRes.switchedToNewTab = true;
             execRes.urlChanged = true;
             execRes.newUrl = (loaded && loaded.url) || switchedTab.url;
-            execRes.summary = `已自动切换到新打开的标签页：${(loaded && loaded.title) || execRes.newUrl}`;
+            const titleOrUrl = (loaded && loaded.title) || execRes.newUrl;
+            execRes.summary = isEn ? `Switched to new tab: ${titleOrUrl}` : `已自动切换到新打开的标签页：${titleOrUrl}`;
           }
         }
 
@@ -488,7 +516,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === "BG_CAPTURE_SCREENSHOT") {
         const tab = await getActiveTab();
         if (!tab || !isScriptableUrl(tab.url)) {
-          sendResponse({ ok: false, error: "当前页面无法截图" });
+          sendResponse({ ok: false, error: isEn ? "Cannot capture screenshot on this tab" : "当前页面无法截图" });
           return;
         }
         const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
@@ -500,7 +528,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
-      sendResponse({ ok: false, error: `未知消息类型: ${msg.type}` });
+      sendResponse({ ok: false, error: isEn ? `Unknown message: ${msg.type}` : `未知消息类型: ${msg.type}` });
     } catch (err) {
       sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
     }

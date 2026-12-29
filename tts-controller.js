@@ -12,11 +12,22 @@ export const GEMINI_PRESET_VOICES = [
   { id: "Fenrir", label: "Fenrir（沉稳磁性男声）" }
 ];
 
-export function scoreBrowserVoice(voice) {
+export function scoreBrowserVoice(voice, uiLang = "zh") {
   if (!voice) return -1;
   const name = String(voice.name || "");
   const lang = String(voice.lang || "").toLowerCase();
   let score = 0;
+
+  if (uiLang === "en") {
+    if (lang.startsWith("en-us") || lang.startsWith("en_us")) score += 100;
+    else if (lang.startsWith("en")) score += 80;
+    else score += 10;
+
+    if (/natural/i.test(name)) score += 80;
+    if (/online/i.test(name)) score += 30;
+    if (/aria|jenny|guy|ava|andrew|emma/i.test(name)) score += 22;
+    return score;
+  }
 
   if (lang.startsWith("zh-cn") || lang.startsWith("zh_cn") || lang === "zh") score += 100;
   else if (lang.startsWith("zh")) score += 70;
@@ -35,10 +46,10 @@ export function scoreBrowserVoice(voice) {
   return score;
 }
 
-export function sortBrowserVoices(voices) {
+export function sortBrowserVoices(voices, uiLang = "zh") {
   return [...(voices || [])]
     .filter((v) => v && v.name)
-    .sort((a, b) => scoreBrowserVoice(b) - scoreBrowserVoice(a));
+    .sort((a, b) => scoreBrowserVoice(b, uiLang) - scoreBrowserVoice(a, uiLang));
 }
 
 export function extractAudioFromGeminiInteraction(data) {
@@ -71,23 +82,29 @@ export async function synthesizeGeminiTts({
   apiKey,
   text,
   voice = "Kore",
-  style = "自然、轻松、像朋友聊天一样简短清晰",
+  style = "",
   model = "gemini-3.8-flash-lite-tts",
+  lang = "zh",
   signal
 }) {
+  const isEn = lang === "en";
   if (!apiKey || !apiKey.trim()) {
-    throw new Error("请先在设置中填写 Gemini API Key。");
+    throw new Error(isEn ? "Please enter your Gemini API Key in Settings first." : "请先在设置中填写 Gemini API Key。");
   }
+
+  const effectiveStyle =
+    String(style || "").trim() ||
+    (isEn ? "natural, relaxed, concise and conversational" : "自然、轻松、像朋友聊天一样简短清晰");
 
   const contentItem = {
     type: "text",
     text: String(text || "").slice(0, 220)
   };
-  if (style && String(style).trim()) {
+  if (effectiveStyle) {
     contentItem.annotations = [
       {
         type: "speech_metadata",
-        style: String(style).trim()
+        style: effectiveStyle
       }
     ];
   }
@@ -121,12 +138,12 @@ export async function synthesizeGeminiTts({
     const errMsg =
       (data && data.error && (data.error.message || JSON.stringify(data.error))) ||
       `HTTP ${resp.status}`;
-    throw new Error(`Gemini TTS 失败: ${errMsg}`);
+    throw new Error(isEn ? `Gemini TTS failed: ${errMsg}` : `Gemini TTS 失败: ${errMsg}`);
   }
 
   const audio = extractAudioFromGeminiInteraction(data);
   if (!audio || !audio.data) {
-    throw new Error("Gemini TTS 未返回音频数据。");
+    throw new Error(isEn ? "Gemini TTS returned no audio data." : "Gemini TTS 未返回音频数据。");
   }
   return audio;
 }
@@ -137,14 +154,22 @@ export async function createGeminiDesignedVoice({
   displayName = "CapyPilot Custom Voice",
   gender = "female",
   languageCode = "zh-CN",
-  model = "gemini-3.8-flash-lite-tts"
+  model = "gemini-3.8-flash-lite-tts",
+  lang = "zh"
 }) {
+  const isEn = lang === "en";
   if (!apiKey || !apiKey.trim()) {
-    throw new Error("请先填写 Gemini API Key 才能创建自定义音色。");
+    throw new Error(
+      isEn ? "Please enter your Gemini API Key first to design a custom voice." : "请先填写 Gemini API Key 才能创建自定义音色。"
+    );
   }
   const prompt = String(description || "").trim();
   if (!prompt) {
-    throw new Error("请先输入你想要的声音描述（例如：温暖自然的年轻女声，中文口语流畅）。");
+    throw new Error(
+      isEn
+        ? "Please describe the voice style you want (e.g., warm natural young female voice, clear and friendly)."
+        : "请先输入你想要的声音描述（例如：温暖自然的年轻女声，中文口语流畅）。"
+    );
   }
 
   const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/voices", {
@@ -173,7 +198,7 @@ export async function createGeminiDesignedVoice({
     const errMsg =
       (data && data.error && (data.error.message || JSON.stringify(data.error))) ||
       `HTTP ${resp.status}`;
-    throw new Error(`自定义音色生成失败: ${errMsg}`);
+    throw new Error(isEn ? `Custom voice design failed: ${errMsg}` : `自定义音色生成失败: ${errMsg}`);
   }
 
   return {
@@ -226,29 +251,29 @@ export class TtsPlayer {
     return audio.play();
   }
 
-  getSortedBrowserVoices() {
+  getSortedBrowserVoices(uiLang = "zh") {
     if (typeof window === "undefined" || !window.speechSynthesis) return [];
-    return sortBrowserVoices(window.speechSynthesis.getVoices());
+    return sortBrowserVoices(window.speechSynthesis.getVoices(), uiLang);
   }
 
-  speakBrowser(text, { voiceName = "", rate = 1.08 } = {}) {
+  speakBrowser(text, { voiceName = "", rate = 1.08, lang = "zh" } = {}) {
     if (typeof window === "undefined" || !window.speechSynthesis) return;
     this.stop();
     const utter = new SpeechSynthesisUtterance(String(text || "").slice(0, 140));
-    utter.lang = "zh-CN";
+    utter.lang = lang === "en" ? "en-US" : "zh-CN";
     utter.rate = Math.max(0.7, Math.min(1.6, Number(rate || 1.08)));
 
-    const voices = this.getSortedBrowserVoices();
+    const voices = this.getSortedBrowserVoices(lang);
     let chosen = null;
     if (voiceName) {
       chosen = voices.find((v) => v.name === voiceName) || null;
     }
     if (!chosen && voices.length > 0) {
-      chosen = voices[0]; // Highest-scoring Chinese Natural Neural voice (e.g. Microsoft Xiaoxiao Online Natural)
+      chosen = voices[0]; // Highest-scoring Natural Neural voice for active language
     }
     if (chosen) {
       utter.voice = chosen;
-      utter.lang = chosen.lang || "zh-CN";
+      utter.lang = chosen.lang || utter.lang;
     }
     window.speechSynthesis.speak(utter);
   }
@@ -258,6 +283,7 @@ export class TtsPlayer {
     const cleanText = String(text).replace(/\s+/g, " ").trim().slice(0, 140);
     if (!cleanText) return;
 
+    const uiLang = config?.resolvedLang || "zh";
     const mode = config?.ttsEngine || "edge_natural";
     if (mode === "gemini_tts" && config?.provider !== "openai" && config?.apiKey) {
       this.stop();
@@ -268,8 +294,9 @@ export class TtsPlayer {
           apiKey: config.apiKey,
           text: cleanText,
           voice: chosenVoice,
-          style: config.geminiTtsStyle || "自然、轻松、像朋友聊天一样简短清晰",
+          style: config.geminiTtsStyle || "",
           model: "gemini-3.8-flash-lite-tts",
+          lang: uiLang,
           signal: this.abortController.signal
         });
         this.abortController = null;
@@ -284,7 +311,8 @@ export class TtsPlayer {
 
     this.speakBrowser(cleanText, {
       voiceName: config?.edgeVoiceName || "",
-      rate: config?.ttsRate || 1.08
+      rate: config?.ttsRate || 1.08,
+      lang: uiLang
     });
   }
 }

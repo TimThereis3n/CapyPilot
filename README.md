@@ -16,6 +16,12 @@ English | [简体中文](README.zh-CN.md)
 
 ![CapyPilot UI Preview](docs/preview.png)
 
+## Demo Video (Live Voice + Auto-Vision, EN & ZH Subtitles)
+
+[![Watch CapyPilot Demo Video](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4)
+
+> Click the cover above to watch/download the subtitled demo ([`CapyPilot-V1.1-demo.mp4`](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4) · also included locally at [`docs/demo.mp4`](docs/demo.mp4)).
+
 ---
 
 ## Why CapyPilot?
@@ -27,13 +33,14 @@ Most browser automation agents take a full-screen screenshot on every single cli
 * **Real-Time Bidirectional Voice Streaming + Event-Driven Auto-Vision (Gemini Live API)**
   * Connects directly over WebSocket (`BidiGenerateContent`) to **`gemini-live-1`** — streaming 16 kHz PCM microphone audio upstream and playing gapless 24 kHz natural human voice downstream with live rolling captions.
   * **Event-Driven Continuous Screen Vision**: Zero idle bandwidth while the page is static; automatically throttles, deduplicates, and silently pushes a fresh screen frame whenever you switch tabs, navigate, scroll, or trigger major DOM updates — toggleable anytime right in the Live bar.
+  * **Desktop / System Audio Monitoring (Optional)**: Enable in **Settings → Advanced** to mix computer/video/meeting audio into your Live Voice session, with automatic echo-ducking while CapyPilot speaks so it never interrupts itself.
   * **Native Instant Barge-In & Voice Audition**: Interrupt mid-sentence to instantly flush playback; one-click voice preview (`Fola`, `Kore`, `Aoede`, `Leda`, `Zephyr`, `Puck`, `Fenrir`).
-* **Fast Hybrid Perception, `iframe` Piercing & Visual `click_xy` Fallback**
-  * **Zero-Screenshot Fast Path**: Extracts compact interactive DOM trees (open Shadow DOM, **same-origin & cross-origin `<iframe>` aggregation**, full `<select>` dropdown options, `[NEW]` delta markers, and readable page digests).
-  * **Visual Coordinate Fallback (`click_xy`)**: When a target lives inside a `<canvas>`, SVG, or custom video control missing from the DOM list, CapyPilot clicks directly using normalized `0–1000` viewport coordinates (even across Shadow DOM & iframes) with Safe Mode checks intact.
-  * **Event-Driven Settle Detection & Speculative Batching**: Uses `MutationObserver` and automatic new-tab following instead of blind `sleep()` delays, running up to 3 predictable actions per turn with instant self-correction.
-* **Built-In English / Chinese UI Switching**
-  * Automatically follows your browser language (`en` / `zh-CN`) and lets you switch instantly between **English** and **简体中文** in Settings — updating the UI, presets, voice auditions, and Live Voice instructions together.
+* **Fast Hybrid Perception, `iframe` Piercing, Icon-Toggle Detection & Visual `click_xy` Fallback**
+  * **Zero-Screenshot Fast Path**: Extracts compact interactive DOM trees (open Shadow DOM, **same-origin & cross-origin `<iframe>` aggregation**, `<select>` dropdown options, `[onclick]` & `<input type="button">` controls, **icon-only dropdown chevrons `⌄`/`☰`/`×` with contextual labels**, `[NEW]` delta markers, and readable page digests).
+  * **Unified `0–1000` Coordinate `click_xy` Fallback**: All DOM coordinates and visual `click_xy` targets share the same Side-Panel-independent `0–1000` viewport coordinate space, with direct icon targeting and smooth auto-fading highlights.
+  * **Event-Driven Settle Detection & Speculative Batching**: Uses `MutationObserver` (including newly loading `<iframe>`s) and automatic new-tab following instead of blind `sleep()` delays, running up to 3 predictable actions per turn with instant self-correction.
+* **Full English / Chinese Bilingual Consistency**
+  * Automatically follows your browser language (`en` / `zh-CN`) and lets you switch instantly between **English** and **简体中文** in Settings — updating the UI, on-page highlights, Live Voice tool traces, text-mode planning prompts, presets, voice auditions, and speech recognition together.
 * **Per-Site Path Memory, Quick Tasks & Local-First Privacy**
   * Learns successful navigation paths per domain in `chrome.storage.local` and supports 1-click Quick Tasks with optional zero-turn starting URLs.
   * Built-in **Safe Mode** pauses before destructive, payment, or sign-out clicks. Works with a free **Google Gemini API Key** (with 503 auto-fallback to `gemini-helium`) or **OpenAI-compatible endpoints**.
@@ -43,7 +50,7 @@ Most browser automation agents take a full-screen screenshot on every single cli
 ## Quick Start (1 Minute)
 
 ### 1. Download the Extension
-Download `Source code (zip)` from the [Releases page](https://github.com/TimThereis3n/CapyPilot/releases) and unzip it, or clone directly:
+Download `CapyPilot-V1.1.zip` from the [Releases page](https://github.com/TimThereis3n/CapyPilot/releases) and unzip it, or clone directly:
 
 ```bash
 git clone https://github.com/TimThereis3n/CapyPilot.git
@@ -69,8 +76,8 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 CapyPilot/
 ├── manifest.json          # Manifest V3 config (Chrome & Edge)
 ├── background.js          # Service Worker: side panel, multi-frame iframe routing, live page watcher, captureVisibleTab
-├── content.js             # Hybrid DOM + Shadow DOM + iframe extractor, deep click_xy fallback, MutationObserver settle
-├── live-session.js        # Gemini Live (gemini-live-1) 16kHz/24kHz PCM stream, Auto-Vision dedupe, tools & previewer
+├── content.js             # Hybrid DOM + Shadow DOM + iframe + icon-toggle extractor, 0-1000 click_xy, auto-fade overlay
+├── live-session.js        # Gemini Live (gemini-live-1) 16kHz/24kHz PCM stream, desktop audio mixer, Auto-Vision & tools
 ├── agent-engine.js        # Multi-step speculative batch engine, expectation verification, error recovery & steering
 ├── llm-client.js          # Gemini Interactions API (v1, default gemini-helium + 503 fallback) & OpenAI-compatible client
 ├── site-memory.js         # Per-domain learned path memory & custom quick tasks store
@@ -81,7 +88,7 @@ CapyPilot/
 ├── mic-permission.html/js # One-time bilingual microphone authorization tab
 ├── assets/                # Capybara mascot artwork
 ├── icons/                 # 16 / 48 / 128px extension icons
-└── docs/preview.png       # 3-state UI preview screenshot
+└── docs/                  # UI preview screenshot, demo cover & subtitled demo video (demo.mp4)
 ```
 
 ---

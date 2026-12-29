@@ -25,8 +25,8 @@ const LIVE_SYSTEM_INSTRUCTION_ZH = `你是 CapyPilot，正通过实时双向语�
 交流风格与操作能力：
 1. 默认用自然、简洁、口语化的中文回复，像贴心朋友一样，每次说话控制在 1~2 句以内，不要念长篇大论或代码编号。
 2. 当用户让你打开网页、找入口、筛选分类、看收藏夹视频、或总结页面内容时，立刻调用工具去操作，并简短口头播报关键动作（例如“好，我帮你点进收藏夹看看”）。
-3. 每次操作前如果还不了解当前页面元素编号，先调用 get_page_state（支持穿透 [IFRAME] 子帧与下拉框）；执行 browser_action 或 navigate_to 后，工具返回里已包含最新页面快照，可直接继续下一步。
-4. 当用户开启自动看屏时，页面切换或滚动后系统会自动静默推给你最新实时画面，你可以直接结合看到的画面回答问题；如果要点击画面里某个不在 DOM 列表中的图标/Canvas/播放器按钮，直接调用 browser_action 的 action_type="click_xy" 并给出视口归一化坐标 x、y（0~1000）。
+3. 【优先用编号点击】只要目标是普通按钮、链接、下拉框（包括 [IFRAME] 子帧内的按钮），务必优先用 action_type="click" + element_id，精准度远高于坐标点击！如果刚点开的新页面/子标签/iframe 在画面里已经显示出按钮，但上次快照里还没出现，先调用一次 get_page_state 拿到最新编号再 click。
+4. 【视觉与坐标兜底】当用户开启自动看屏时，页面切换或滚动后系统会自动静默推给你最新实时画面；只有当目标确实不在 DOM 列表里（例如 Canvas、图标、播放器按钮）时，才使用 action_type="click_xy" 并给出当前网页视口归一化坐标 x、y（0~1000，不含侧边栏）。
 5. 看到 <select> 下拉框（带 options）时，优先用 browser_action 的 action_type="select_option" 一步选定。
 6. 遇到需要登录、验证码、或有多个选项不确定用户要哪个时，直接开口问用户。如果用户中途插话让你停或换目标，立刻服从。`;
 
@@ -35,18 +35,24 @@ const LIVE_SYSTEM_INSTRUCTION_EN = `You are CapyPilot, a real-time voice AI brow
 Style & Capabilities:
 1. Reply naturally and concisely in English (or match the language the user speaks), keeping spoken replies to 1-2 short sentences without reading raw element IDs aloud.
 2. When asked to open sites, find links, filter lists, play saved videos, or summarize a page, call tools immediately and briefly narrate key actions.
-3. Call get_page_state before acting if you don't know the page's element IDs (supports [IFRAME] elements and <select> options). After navigate_to or browser_action, the updated snapshot is returned automatically.
-4. When Auto-Vision is active, fresh screen frames arrive silently whenever the page changes or scrolls. If a target icon/Canvas/player button isn't in the DOM list, use browser_action with action_type="click_xy" and normalized 0-1000 viewport coordinates (x, y).
+3. [Prefer element_id clicks] Always prefer action_type="click" with element_id for buttons, links, and [IFRAME] controls—it is far more accurate than coordinates. If a newly opened tab/iframe is visible on screen but its buttons were not in the previous snapshot yet, call get_page_state first to get the fresh element IDs.
+4. [Auto-Vision & click_xy fallback] When Auto-Vision is active, fresh webpage frames arrive silently on page changes. Only use action_type="click_xy" with normalized 0-1000 webpage viewport coordinates (excluding the Side Panel) when a target icon/Canvas/player button is truly absent from the DOM list.
 5. Prefer select_option for <select> dropdowns.
 6. If login, CAPTCHA, or an ambiguous choice is required, ask the user briefly. Obey mid-sentence interruptions immediately.`;
 
-export function getLiveSystemInstruction(lang = "zh") {
-  return lang === "en" ? LIVE_SYSTEM_INSTRUCTION_EN : LIVE_SYSTEM_INSTRUCTION_ZH;
+export function getLiveSystemInstruction(lang = "zh", { desktopAudio = false } = {}) {
+  const base = lang === "en" ? LIVE_SYSTEM_INSTRUCTION_EN : LIVE_SYSTEM_INSTRUCTION_ZH;
+  if (!desktopAudio) return base;
+  const extra =
+    lang === "en"
+      ? `\n7. Desktop Audio Monitoring is enabled: you hear both the user's mic and computer/video/meeting audio. Do not interrupt randomly during background playback; respond when the user addresses you or asks you to listen, translate, or summarize what is playing.`
+      : `\n7. 当前已开启「桌面音频监听」，你同时能听到用户的麦克风和电脑播放的视频、会议或系统声音。不要因为背景音在播放就随意插话，只有在用户直接问你、或让你听译、总结、点评电脑里的声音时再回复。`;
+  return base + extra;
 }
 
 const LIVE_SYSTEM_INSTRUCTION = LIVE_SYSTEM_INSTRUCTION_ZH;
 
-export const LIVE_TOOL_DECLARATIONS = [
+const LIVE_TOOL_DECLARATIONS_ZH = [
   {
     name: "get_page_state",
     description: "获取当前活动浏览器标签页的网址、标题、正文摘要、视频状态、可交互元素编号列表（含 [IFRAME] 子帧与下拉框选项）以及该网站的历史成功经验。",
@@ -122,6 +128,89 @@ export const LIVE_TOOL_DECLARATIONS = [
     }
   }
 ];
+
+const LIVE_TOOL_DECLARATIONS_EN = [
+  {
+    name: "get_page_state",
+    description: "Read the active browser tab's URL, title, visible page digest, video state, numbered interactive elements (including [IFRAME] elements and dropdown options), and learned site hints.",
+    parameters: {
+      type: "OBJECT",
+      properties: {}
+    }
+  },
+  {
+    name: "navigate_to",
+    description: "Navigate the active browser tab directly to a URL (e.g. https://www.youtube.com or https://www.bilibili.com) and return the new page snapshot.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        url: {
+          type: "STRING",
+          description: "Full URL starting with http:// or https://"
+        }
+      },
+      required: ["url"]
+    }
+  },
+  {
+    name: "browser_action",
+    description: "Execute a single browser action on the active page and return the result with an updated page snapshot.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        action_type: {
+          type: "STRING",
+          enum: ["click", "click_xy", "hover", "type", "select_option", "scroll", "press_key", "wait"],
+          description: "Action type: click by element_id, click_xy by normalized viewport coordinates (0-1000), hover to open menus, type text, select_option for dropdowns, scroll, press_key, or wait"
+        },
+        element_id: {
+          type: "INTEGER",
+          description: "Required for click/hover/type/select_option: numeric element ID from the page snapshot (including [IFRAME] elements)"
+        },
+        x: {
+          type: "INTEGER",
+          description: "For click_xy only: normalized horizontal viewport coordinate (0=left, 1000=right)"
+        },
+        y: {
+          type: "INTEGER",
+          description: "For click_xy only: normalized vertical viewport coordinate (0=top, 1000=bottom)"
+        },
+        value: {
+          type: "STRING",
+          description: "Text for type; target option label for select_option; down/up/top/bottom for scroll; Enter/Escape/Space/f for press_key"
+        },
+        submit: {
+          type: "BOOLEAN",
+          description: "For type only: press Enter immediately after typing"
+        },
+        reason: {
+          type: "STRING",
+          description: "Short English label for the user describing this action (e.g. 'Search YouTube', 'Click first video')"
+        }
+      },
+      required: ["action_type", "reason"]
+    }
+  },
+  {
+    name: "capture_screen",
+    description: "Capture the current visible browser viewport as a live visual frame to inspect icons, layouts, or thumbnails.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        reason: {
+          type: "STRING",
+          description: "Short English reason for inspecting the screen"
+        }
+      }
+    }
+  }
+];
+
+export function getLiveToolDeclarations(lang = "zh") {
+  return lang === "en" ? LIVE_TOOL_DECLARATIONS_EN : LIVE_TOOL_DECLARATIONS_ZH;
+}
+
+export const LIVE_TOOL_DECLARATIONS = LIVE_TOOL_DECLARATIONS_ZH;
 
 export function float32ToInt16Pcm(float32Samples) {
   const bytes = new Uint8Array(float32Samples.length * 2);
@@ -215,7 +304,7 @@ export async function parseWsData(raw) {
   if (raw instanceof ArrayBuffer) {
     return JSON.parse(new TextDecoder("utf-8").decode(raw));
   }
-  throw new Error("无法解析 WebSocket 消息格式");
+  throw new Error("Unsupported WebSocket message format");
 }
 
 export class GeminiLiveSession {
@@ -236,6 +325,7 @@ export class GeminiLiveSession {
     this.muted = false;
     this.autoVision = true;
     this.safeMode = true;
+    this.lang = "zh";
     this.currentTabId = null;
 
     // Event-driven Auto-Vision throttling & frame deduplication
@@ -244,18 +334,24 @@ export class GeminiLiveSession {
     this.autoVisionTimer = null;
     this.inFlightFrame = false;
 
-    // Audio capture (16 kHz upstream)
+    // Audio capture (16 kHz upstream: mic + optional desktop/system audio)
     this.micStream = null;
+    this.desktopStream = null;
+    this.desktopAudioActive = false;
     this.captureCtx = null;
     this.sourceNode = null;
+    this.micGainNode = null;
+    this.desktopSourceNode = null;
+    this.desktopGainNode = null;
     this.processorNode = null;
     this.keepaliveTimer = null;
     this.lastSentAudioAt = 0;
 
-    // Audio playback (24 kHz downstream)
+    // Audio playback (24 kHz downstream) + echo-guard window
     this.playCtx = null;
     this.nextPlayTime = 0;
     this.activeSources = new Set();
+    this.modelSpeakingUntilMs = 0;
 
     // Pending confirmation gate for safe mode
     this.pendingConfirmation = null;
@@ -278,6 +374,9 @@ export class GeminiLiveSession {
 
   setMuted(muted) {
     this.muted = Boolean(muted);
+    if (this.micGainNode && this.captureCtx) {
+      this.micGainNode.gain.setTargetAtTime(this.muted ? 0 : 1, this.captureCtx.currentTime, 0.015);
+    }
     this.emit("mute_changed", { muted: this.muted });
   }
 
@@ -291,22 +390,24 @@ export class GeminiLiveSession {
     if (this.setupReady) {
       this.bridge.setLiveWatch?.(this.autoVision)?.catch?.(() => {});
       if (this.autoVision && pushImmediately) {
-        this.pushScreenFrame("已开启自动看屏", { auto: false, dedupe: false }).catch(() => {});
+        const note = this.lang === "en" ? "Auto-Vision enabled" : "已开启自动看屏";
+        this.pushScreenFrame(note, { auto: false, dedupe: false }).catch(() => {});
       }
     }
   }
 
-  notifyPageChanged(reason = "页面变化") {
+  notifyPageChanged(reason = "") {
     if (!this.setupReady || !this.autoVision) return;
     if (this.autoVisionTimer) clearTimeout(this.autoVisionTimer);
 
+    const effectiveReason = reason || (this.lang === "en" ? "Page changed" : "页面变化");
     const elapsed = Date.now() - this.lastAutoFrameAt;
     const minCooldownMs = 2600;
     const delayMs = elapsed >= minCooldownMs ? 420 : Math.max(420, minCooldownMs - elapsed);
 
     this.autoVisionTimer = setTimeout(() => {
       this.autoVisionTimer = null;
-      this.pushScreenFrame(reason, { auto: true, dedupe: true }).catch(() => {});
+      this.pushScreenFrame(effectiveReason, { auto: true, dedupe: true }).catch(() => {});
     }, delayMs);
   }
 
@@ -325,19 +426,97 @@ export class GeminiLiveSession {
     });
   }
 
+  stopDesktopAudioTracks(emitEnded = false) {
+    if (this.desktopSourceNode) {
+      try {
+        this.desktopSourceNode.disconnect();
+      } catch (_) {}
+      this.desktopSourceNode = null;
+    }
+    if (this.desktopGainNode) {
+      try {
+        this.desktopGainNode.disconnect();
+      } catch (_) {}
+      this.desktopGainNode = null;
+    }
+    if (this.desktopStream) {
+      this.desktopStream.getTracks().forEach((t) => {
+        try {
+          t.onended = null;
+          t.stop();
+        } catch (_) {}
+      });
+      this.desktopStream = null;
+    }
+    const wasActive = this.desktopAudioActive;
+    this.desktopAudioActive = false;
+    if (emitEnded && wasActive) {
+      this.emit("desktop_audio_status", { active: false, reason: "ended" });
+    }
+  }
+
+  async acquireDesktopAudioStream() {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") {
+      this.emit("desktop_audio_status", { active: false, reason: "cancelled" });
+      return null;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 1 },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        },
+        systemAudio: "include",
+        preferCurrentTab: false
+      });
+
+      const audioTracks = stream.getAudioTracks();
+      if (!audioTracks || audioTracks.length === 0) {
+        stream.getTracks().forEach((t) => t.stop());
+        this.emit("desktop_audio_status", { active: false, reason: "no_audio_track" });
+        return null;
+      }
+
+      // Disable video capture track so we incur near-zero video overhead while keeping system audio alive
+      stream.getVideoTracks().forEach((vt) => {
+        vt.enabled = false;
+      });
+
+      audioTracks[0].onended = () => {
+        this.stopDesktopAudioTracks(true);
+      };
+
+      return stream;
+    } catch (_) {
+      this.emit("desktop_audio_status", { active: false, reason: "cancelled" });
+      return null;
+    }
+  }
+
   async start(config) {
     if (this.isActive) return;
+    this.lang = (config && config.resolvedLang) || "zh";
+    const isEn = this.lang === "en";
+
     if (!config || !config.apiKey || !config.apiKey.trim()) {
-      throw new Error("请先在设置中填写 Gemini API Key。");
+      throw new Error(isEn ? "Please enter your Gemini API Key in Settings first." : "请先在设置中填写 Gemini API Key。");
     }
     if (config.provider === "openai") {
-      throw new Error("实时语音流（Gemini Live）仅支持 Google Gemini 服务商，请在设置里切回 Gemini。");
+      throw new Error(
+        isEn
+          ? "Live Voice (Gemini Live) requires the Google Gemini provider. Please switch back to Gemini in Settings."
+          : "实时语音流（Gemini Live）仅支持 Google Gemini 服务商，请在设置里切回 Gemini。"
+      );
     }
 
     this.safeMode = config.safeMode !== false;
     this.autoVision = config.liveAutoVision !== false;
     this.muted = false;
     this.setupReady = false;
+    this.desktopAudioActive = false;
+    this.modelSpeakingUntilMs = 0;
     this.lastAutoFrameAt = 0;
     this.lastFrameSig = "";
     this.userCaptionBuf = "";
@@ -347,9 +526,21 @@ export class GeminiLiveSession {
     this.lastUrl = "";
 
     this.emit("auto_vision_changed", { enabled: this.autoVision });
-    this.emit("live_state", { state: "connecting", message: "正在建立实时语音流连接…" });
+    this.emit("live_state", {
+      state: "connecting",
+      message: isEn ? "Connecting Live Voice…" : "正在建立实时语音流连接…"
+    });
 
-    // 1. Acquire microphone first so user grants permission before opening WS
+    // 0. If desktop audio monitoring is enabled, request display audio FIRST while user click gesture is fresh
+    if (config.liveDesktopAudio) {
+      this.desktopStream = await this.acquireDesktopAudioStream();
+      if (this.desktopStream) {
+        this.desktopAudioActive = true;
+        this.emit("desktop_audio_status", { active: true, reason: "started" });
+      }
+    }
+
+    // 1. Acquire microphone so user can speak and barge-in naturally
     try {
       this.micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -359,14 +550,26 @@ export class GeminiLiveSession {
         }
       });
     } catch (err) {
+      this.stopDesktopAudioTracks(false);
       const name = (err && err.name) || "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
         this.onNeedPermission();
-        this.emit("live_state", { state: "idle", message: "请先在授权页点击允许麦克风" });
-        throw new Error("请在新打开的授权页点击「允许麦克风」，授权后再次点击「实时语音通话」。");
+        this.emit("live_state", {
+          state: "idle",
+          message: isEn ? "Please allow microphone in the permission tab" : "请先在授权页点击允许麦克风"
+        });
+        throw new Error(
+          isEn
+            ? "Please click Allow Microphone in the opened permission tab, then click Live Voice again."
+            : "请在新打开的授权页点击「允许麦克风」，授权后再次点击「实时语音通话」。"
+        );
       }
-      this.emit("live_state", { state: "idle", message: "麦克风打开失败" });
-      throw new Error(`无法打开麦克风: ${(err && err.message) || name}`);
+      this.emit("live_state", { state: "idle", message: isEn ? "Failed to open microphone" : "麦克风打开失败" });
+      throw new Error(
+        isEn
+          ? `Unable to open microphone: ${(err && err.message) || name}`
+          : `无法打开麦克风: ${(err && err.message) || name}`
+      );
     }
 
     // 2. Prepare 24 kHz playback AudioContext (must be created/resumed from user gesture)
@@ -390,8 +593,16 @@ export class GeminiLiveSession {
       const connectTimer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          this.stop("连接实时语音超时，请检查代理是否畅通");
-          reject(new Error("连接 Gemini Live 超时（15s），请确认代理节点支持 WebSocket。"));
+          this.stop(
+            isEn ? "Live Voice connection timed out. Check your proxy." : "连接实时语音超时，请检查代理是否畅通"
+          );
+          reject(
+            new Error(
+              isEn
+                ? "Connecting to Gemini Live timed out (15s). Make sure your proxy supports WebSocket."
+                : "连接 Gemini Live 超时（15s），请确认代理节点支持 WebSocket。"
+            )
+          );
         }
       }, 15000);
 
@@ -399,7 +610,10 @@ export class GeminiLiveSession {
         const setupMsg = buildLiveSetupMessage({
           model: "gemini-live-1",
           voiceName: config.liveVoice || "Fola",
-          systemInstruction: getLiveSystemInstruction(config.resolvedLang || "zh")
+          systemInstruction: getLiveSystemInstruction(this.lang, {
+            desktopAudio: this.desktopAudioActive
+          }),
+          tools: [{ functionDeclarations: getLiveToolDeclarations(this.lang) }]
         });
         ws.send(JSON.stringify(setupMsg));
       };
@@ -416,13 +630,18 @@ export class GeminiLiveSession {
               await this.startMicStreaming();
               this.emit("live_state", {
                 state: "live",
-                message: `实时语音流已接通（${config.liveVoice || "Fola"}）· 直接说话即可`
+                message: isEn
+                  ? `Live Voice connected (${config.liveVoice || "Fola"}) · Just start speaking`
+                  : `实时语音流已接通（${config.liveVoice || "Fola"}）· 直接说话即可`
               });
               if (this.autoVision) {
                 this.bridge.setLiveWatch?.(true)?.catch?.(() => {});
                 this.autoVisionTimer = setTimeout(() => {
                   this.autoVisionTimer = null;
-                  this.pushScreenFrame("初始页面画面", { auto: true, dedupe: false }).catch(() => {});
+                  this.pushScreenFrame(isEn ? "Initial page view" : "初始页面画面", {
+                    auto: true,
+                    dedupe: false
+                  }).catch(() => {});
                 }, 350);
               }
               resolve();
@@ -440,7 +659,13 @@ export class GeminiLiveSession {
           settled = true;
           clearTimeout(connectTimer);
           this.stop();
-          reject(new Error("WebSocket 连接失败，请确认 Clash 正在运行且放行了 generativelanguage.googleapis.com。"));
+          reject(
+            new Error(
+              isEn
+                ? "WebSocket connection failed. Check your network/proxy allows generativelanguage.googleapis.com."
+                : "WebSocket 连接失败，请确认 Clash 正在运行且放行了 generativelanguage.googleapis.com。"
+            )
+          );
         }
       };
 
@@ -453,11 +678,15 @@ export class GeminiLiveSession {
           this.ws = null;
           this.connected = false;
           this.setupReady = false;
-          reject(new Error(`实时语音连接已断开${reason}`));
+          reject(new Error(isEn ? `Live Voice disconnected${reason}` : `实时语音连接已断开${reason}`));
           return;
         }
         if (this.ws === ws) {
-          this.stop(`实时语音已断开${ev.code === 1000 ? "" : reason}`);
+          this.stop(
+            isEn
+              ? `Live Voice disconnected${ev.code === 1000 ? "" : reason}`
+              : `实时语音已断开${ev.code === 1000 ? "" : reason}`
+          );
         }
       };
     });
@@ -471,18 +700,41 @@ export class GeminiLiveSession {
       await this.captureCtx.resume();
     }
     const inputRate = this.captureCtx.sampleRate || 48000;
-    this.sourceNode = this.captureCtx.createMediaStreamSource(this.micStream);
     // 4096 samples @ 48kHz ≈ 85ms real-time streaming chunk
     this.processorNode = this.captureCtx.createScriptProcessor(4096, 1, 1);
 
+    this.sourceNode = this.captureCtx.createMediaStreamSource(this.micStream);
+    this.micGainNode = this.captureCtx.createGain();
+    this.micGainNode.gain.value = this.muted ? 0 : 1;
+    this.sourceNode.connect(this.micGainNode);
+    this.micGainNode.connect(this.processorNode);
+
+    if (this.desktopStream && this.desktopStream.getAudioTracks().length > 0) {
+      const audioOnlyStream = new MediaStream(this.desktopStream.getAudioTracks());
+      this.desktopSourceNode = this.captureCtx.createMediaStreamSource(audioOnlyStream);
+      this.desktopGainNode = this.captureCtx.createGain();
+      this.desktopGainNode.gain.value = 0.85;
+      this.desktopSourceNode.connect(this.desktopGainNode);
+      this.desktopGainNode.connect(this.processorNode);
+      this.desktopAudioActive = true;
+    }
+
     this.processorNode.onaudioprocess = (event) => {
       if (!this.setupReady || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-      const input = event.inputBuffer.getChannelData(0);
 
-      if (this.muted) {
+      // Auto echo-ducking: mute desktop audio while CapyPilot is speaking so it never hears & interrupts itself
+      if (this.desktopGainNode && this.desktopAudioActive && this.captureCtx) {
+        const isModelSpeaking = this.activeSources.size > 0 || Date.now() < this.modelSpeakingUntilMs;
+        const targetGain = isModelSpeaking ? 0 : 0.85;
+        this.desktopGainNode.gain.setTargetAtTime(targetGain, this.captureCtx.currentTime, 0.02);
+      }
+
+      if (this.muted && !this.desktopAudioActive) {
         this.emit("level", { level: 0 });
         return;
       }
+
+      const input = event.inputBuffer.getChannelData(0);
 
       let sumSq = 0;
       for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
@@ -508,14 +760,13 @@ export class GeminiLiveSession {
 
     const silentGain = this.captureCtx.createGain();
     silentGain.gain.value = 0;
-    this.sourceNode.connect(this.processorNode);
     this.processorNode.connect(silentGain);
     silentGain.connect(this.captureCtx.destination);
 
-    // Keepalive silence packet when muted so BidiGenerateContent 120s idle timeout doesn't drop the call
+    // Keepalive silence packet when muted (and no desktop audio) so 120s idle timeout doesn't drop the call
     const silentChunkB64 = uint8ToBase64(new Uint8Array(3200)); // 100ms 16kHz silence
     this.keepaliveTimer = setInterval(() => {
-      if (this.muted && this.setupReady && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (this.muted && !this.desktopAudioActive && this.setupReady && this.ws && this.ws.readyState === WebSocket.OPEN) {
         if (Date.now() - this.lastSentAudioAt > 25000) {
           this.ws.send(
             JSON.stringify({
@@ -546,9 +797,10 @@ export class GeminiLiveSession {
     return `${len}:${base64.slice(0, 64)}:${base64.slice(mid, mid + 64)}:${base64.slice(-64)}`;
   }
 
-  async pushScreenFrame(note = "用户推送了一张当前屏幕画面", { auto = false, dedupe = false } = {}) {
+  async pushScreenFrame(note = "", { auto = false, dedupe = false } = {}) {
     if (!this.setupReady || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     if (this.inFlightFrame) return false;
+    const effectiveNote = note || (this.lang === "en" ? "Screen frame sent" : "用户推送了一张当前屏幕画面");
     this.inFlightFrame = true;
     try {
       const shot = await this.bridge.captureScreenshot();
@@ -569,7 +821,7 @@ export class GeminiLiveSession {
           }
         })
       );
-      this.emit("live_vision", { reason: note, auto: Boolean(auto) });
+      this.emit("live_vision", { reason: effectiveNote, auto: Boolean(auto) });
       return true;
     } finally {
       this.inFlightFrame = false;
@@ -595,6 +847,13 @@ export class GeminiLiveSession {
     const startAt = Math.max(now + 0.015, this.nextPlayTime);
     this.nextPlayTime = startAt + buffer.duration;
 
+    // Extend echo-guard window (+380ms tail for OS loopback latency)
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000);
+    this.modelSpeakingUntilMs = Math.max(this.modelSpeakingUntilMs, Date.now() + remainingMs + 380);
+    if (this.desktopGainNode && this.desktopAudioActive && this.captureCtx) {
+      this.desktopGainNode.gain.setTargetAtTime(0, this.captureCtx.currentTime, 0.01);
+    }
+
     this.activeSources.add(src);
     src.onended = () => {
       this.activeSources.delete(src);
@@ -611,14 +870,18 @@ export class GeminiLiveSession {
     }
     this.activeSources.clear();
     this.nextPlayTime = 0;
+    this.modelSpeakingUntilMs = 0;
   }
 
   async handleServerMessage(msg) {
+    const isEn = this.lang === "en";
     if (msg.goAway) {
       this.emit("live_log", {
         level: "warn",
-        title: "⏳ 实时连接即将刷新",
-        detail: "服务器提示即将到期，如需继续请重新点击开启实时语音。"
+        title: isEn ? "Live connection expiring soon" : "⏳ 实时连接即将刷新",
+        detail: isEn
+          ? "The server is refreshing this session. Click Live Voice again to continue."
+          : "服务器提示即将到期，如需继续请重新点击开启实时语音。"
       });
     }
 
@@ -629,7 +892,9 @@ export class GeminiLiveSession {
       if (sc.interrupted) {
         this.flushPlayback();
         if (this.modelCaptionBuf.trim()) {
-          this.emit("caption_model_final", { text: `${this.modelCaptionBuf.trim()}（已被打断）` });
+          this.emit("caption_model_final", {
+            text: isEn ? `${this.modelCaptionBuf.trim()} (interrupted)` : `${this.modelCaptionBuf.trim()}（已被打断）`
+          });
           this.modelCaptionBuf = "";
         }
         this.emit("live_interrupted");
@@ -676,9 +941,10 @@ export class GeminiLiveSession {
   }
 
   async getCompactStateText() {
+    const isEn = this.lang === "en";
     const snapRes = await this.bridge.getSnapshot(this.currentTabId);
     if (!snapRes || !snapRes.ok) {
-      return { error: (snapRes && snapRes.error) || "无法读取当前页面" };
+      return { error: (snapRes && snapRes.error) || (isEn ? "Unable to read the active page" : "无法读取当前页面") };
     }
     this.currentTabId = snapRes.tabId || this.currentTabId;
     const snap = snapRes.snapshot;
@@ -692,16 +958,17 @@ export class GeminiLiveSession {
       const hints = await this.memoryStore.getHintsForUrl(snap.url).catch(() => []);
       if (hints.length > 0) {
         hintsText =
-          "\n【该网站历史成功经验】\n" +
+          (isEn ? "\n[Learned Site Hints]\n" : "\n【该网站历史成功经验】\n") +
           hints.map((h) => `- ${h.goal}: ${h.path}`).join("\n");
       }
     }
     return {
-      page_state: formatSnapshotForPrompt(snap).slice(0, 6000) + hintsText
+      page_state: formatSnapshotForPrompt(snap, this.lang).slice(0, 6000) + hintsText
     };
   }
 
   async handleToolCalls(functionCalls) {
+    const isEn = this.lang === "en";
     const functionResponses = [];
 
     for (const fc of functionCalls) {
@@ -711,29 +978,47 @@ export class GeminiLiveSession {
 
       try {
         if (name === "get_page_state") {
-          this.emit("live_tool", { title: "👀 读取当前网页结构", detail: "获取可交互元素与摘要" });
+          this.emit("live_tool", {
+            title: isEn ? "Reading page structure" : "👀 读取当前网页结构",
+            detail: isEn ? "Extracting elements & digest" : "获取可交互元素与摘要"
+          });
           resultPayload = await this.getCompactStateText();
         } else if (name === "navigate_to") {
           const url = String(args.url || "").trim();
-          this.emit("live_tool", { title: "🌐 打开网页", detail: url });
+          this.emit("live_tool", {
+            title: isEn ? "Open URL" : "🌐 打开网页",
+            detail: url
+          });
           const navRes = await this.bridge.navigate(url);
           if (!navRes || !navRes.ok) {
-            resultPayload = { ok: false, error: (navRes && navRes.error) || "跳转失败" };
+            resultPayload = {
+              ok: false,
+              error: (navRes && navRes.error) || (isEn ? "Navigation failed" : "跳转失败")
+            };
           } else {
             this.currentTabId = (navRes.tab && navRes.tab.id) || this.currentTabId;
             const state = await this.getCompactStateText();
             this.sessionSteps.push({ type: "navigate", value: url });
-            resultPayload = { ok: true, summary: `已跳转到 ${url}`, ...state };
+            resultPayload = {
+              ok: true,
+              summary: isEn ? `Navigated to ${url}` : `已跳转到 ${url}`,
+              ...state
+            };
             if (this.autoVision) {
-              this.notifyPageChanged("跳转后页面");
+              this.notifyPageChanged(isEn ? "Navigated page" : "跳转后页面");
             }
           }
         } else if (name === "capture_screen") {
-          const reason = args.reason || "查看实时画面";
+          const reason = args.reason || (isEn ? "Inspecting screen" : "查看实时画面");
           const pushed = await this.pushScreenFrame(reason, { auto: false, dedupe: false });
           resultPayload = pushed
-            ? { ok: true, summary: "已将当前浏览器可见画面作为实时视频帧发送给你，请直接根据画面判断。" }
-            : { ok: false, error: "当前页面无法截图" };
+            ? {
+                ok: true,
+                summary: isEn
+                  ? "Sent the visible browser screen as a live video frame. Inspect it directly."
+                  : "已将当前浏览器可见画面作为实时视频帧发送给你，请直接根据画面判断。"
+              }
+            : { ok: false, error: isEn ? "Unable to capture this page" : "当前页面无法截图" };
         } else if (name === "browser_action") {
           const action = {
             type: args.action_type,
@@ -753,15 +1038,26 @@ export class GeminiLiveSession {
           this.emit("live_tool", { title: `⚡ ${action.reason}`, detail: `${action.type}${detailSuffix}` });
 
           let bgRes = await this.bridge.executeAction(this.currentTabId, action, this.safeMode);
-          let execRes = bgRes && bgRes.ok ? bgRes.result : { executed: false, error: (bgRes && bgRes.error) || "执行失败" };
+          let execRes =
+            bgRes && bgRes.ok
+              ? bgRes.result
+              : { executed: false, error: (bgRes && bgRes.error) || (isEn ? "Action failed" : "执行失败") };
 
           if (execRes && execRes.requiresConfirmation) {
             const approved = await this.waitForUserConfirmation(action, execRes.targetLabel);
             if (!approved) {
-              execRes = { executed: false, error: `用户取消了敏感操作「${execRes.targetLabel}」` };
+              execRes = {
+                executed: false,
+                error: isEn
+                  ? `User cancelled sensitive action "${execRes.targetLabel}"`
+                  : `用户取消了敏感操作「${execRes.targetLabel}」`
+              };
             } else {
               bgRes = await this.bridge.executeAction(this.currentTabId, { ...action, confirmed: true }, this.safeMode);
-              execRes = bgRes && bgRes.ok ? bgRes.result : { executed: false, error: "确认后执行失败" };
+              execRes =
+                bgRes && bgRes.ok
+                  ? bgRes.result
+                  : { executed: false, error: isEn ? "Action failed after confirmation" : "确认后执行失败" };
             }
           }
 
@@ -776,17 +1072,17 @@ export class GeminiLiveSession {
 
           const state = await this.getCompactStateText();
           if (this.autoVision && execRes && execRes.executed && (execRes.urlChanged || execRes.domChanged)) {
-            this.notifyPageChanged("操作后页面更新");
+            this.notifyPageChanged(isEn ? "Page updated after action" : "操作后页面更新");
           }
           resultPayload = {
             ok: Boolean(execRes && execRes.executed),
-            summary: execRes?.summary || execRes?.error || "完成",
+            summary: execRes?.summary || execRes?.error || (isEn ? "Done" : "完成"),
             urlChanged: Boolean(execRes?.urlChanged),
             switchedToNewTab: Boolean(execRes?.switchedToNewTab),
             ...state
           };
         } else {
-          resultPayload = { error: `未知工具: ${name}` };
+          resultPayload = { error: isEn ? `Unknown tool: ${name}` : `未知工具: ${name}` };
         }
       } catch (err) {
         resultPayload = { error: err && err.message ? err.message : String(err) };
@@ -832,6 +1128,13 @@ export class GeminiLiveSession {
       } catch (_) {}
       this.sourceNode = null;
     }
+    if (this.micGainNode) {
+      try {
+        this.micGainNode.disconnect();
+      } catch (_) {}
+      this.micGainNode = null;
+    }
+    this.stopDesktopAudioTracks(false);
     if (this.captureCtx) {
       try {
         this.captureCtx.close();
@@ -850,7 +1153,8 @@ export class GeminiLiveSession {
     }
   }
 
-  stop(message = "已挂断实时语音流") {
+  stop(message = "") {
+    const finalMessage = message || (this.lang === "en" ? "Live Voice ended" : "已挂断实时语音流");
     if (this.pendingConfirmation) {
       const resolve = this.pendingConfirmation.resolve;
       this.pendingConfirmation = null;
@@ -870,7 +1174,7 @@ export class GeminiLiveSession {
     this.bridge.setLiveWatch?.(false)?.catch?.(() => {});
     this.bridge.clearOverlay?.().catch?.(() => {});
     this.emit("level", { level: 0 });
-    this.emit("live_state", { state: "idle", message });
+    this.emit("live_state", { state: "idle", message: finalMessage });
   }
 }
 
@@ -933,10 +1237,11 @@ export class LiveVoicePreviewer {
     src.start(startAt);
   }
 
-  async preview({ apiKey, voiceName = "Fola", onStatus = () => {} }) {
+  async preview({ apiKey, voiceName = "Fola", lang = "zh", onStatus = () => {} }) {
     this.stop();
+    const isEn = lang === "en";
     if (!apiKey || !apiKey.trim()) {
-      throw new Error("请先填写 Gemini API Key");
+      throw new Error(isEn ? "Please enter your Gemini API Key first" : "请先填写 Gemini API Key");
     }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -961,16 +1266,18 @@ export class LiveVoicePreviewer {
           settled = true;
           this.stop();
           if (gotAudio) resolve();
-          else reject(new Error("试听连接超时"));
+          else reject(new Error(isEn ? "Voice preview timed out" : "试听连接超时"));
         }
       }, 12000);
 
       ws.onopen = () => {
-        onStatus(`正在连接 ${voiceName}…`);
+        onStatus(isEn ? `Connecting ${voiceName}…` : `正在连接 ${voiceName}…`);
         const setupMsg = buildLiveSetupMessage({
           model: "gemini-live-1",
           voiceName,
-          systemInstruction: "你正在进行声音试听，请只用自然中文简短打个招呼，不超过15个字。",
+          systemInstruction: isEn
+            ? "You are doing a short voice preview. Say a brief, natural English greeting under 12 words."
+            : "你正在进行声音试听，请只用自然中文简短打个招呼，不超过15个字。",
           tools: [],
           enableInputTranscription: false
         });
@@ -981,14 +1288,20 @@ export class LiveVoicePreviewer {
         try {
           const msg = await parseWsData(event.data);
           if (msg.setupComplete) {
-            onStatus(`正在播放 ${voiceName}…`);
+            onStatus(isEn ? `Playing ${voiceName}…` : `正在播放 ${voiceName}…`);
             ws.send(
               JSON.stringify({
                 clientContent: {
                   turns: [
                     {
                       role: "user",
-                      parts: [{ text: "你好，请用自然中文简短打个招呼，不超过15个字。" }]
+                      parts: [
+                        {
+                          text: isEn
+                            ? "Hi, please say a short natural English greeting under 12 words."
+                            : "你好，请用自然中文简短打个招呼，不超过15个字。"
+                        }
+                      ]
                     }
                   ],
                   turnComplete: true
@@ -1028,7 +1341,11 @@ export class LiveVoicePreviewer {
         if (!settled) {
           settled = true;
           this.stop();
-          reject(new Error("试听连接失败，请检查代理与 API Key"));
+          reject(
+            new Error(
+              isEn ? "Voice preview failed. Check your network/proxy and API Key." : "试听连接失败，请检查代理与 API Key"
+            )
+          );
         }
       };
 
@@ -1040,7 +1357,10 @@ export class LiveVoicePreviewer {
             this.timeoutId = null;
           }
           if (gotAudio) resolve();
-          else reject(new Error(`试听断开 (${ev.code}${ev.reason ? `: ${ev.reason}` : ""})`));
+          else {
+            const codeInfo = `(${ev.code}${ev.reason ? `: ${ev.reason}` : ""})`;
+            reject(new Error(isEn ? `Voice preview disconnected ${codeInfo}` : `试听断开 ${codeInfo}`));
+          }
         }
       };
     });

@@ -133,10 +133,10 @@ export class SiteMemoryStore {
     return tasks;
   }
 
-  async addQuickTask({ title, prompt, startUrl = "" }) {
-    const tasks = await this.getQuickTasks();
+  async addQuickTask({ title, prompt, startUrl = "", lang = "zh" }) {
+    const tasks = await this.getQuickTasks(lang);
     const cleanPrompt = String(prompt || "").trim();
-    if (!cleanPrompt) throw new Error("指令内容不能为空");
+    if (!cleanPrompt) throw new Error(lang === "en" ? "Instruction cannot be empty" : "指令内容不能为空");
     const cleanTitle = String(title || "").trim() || cleanPrompt.slice(0, 18);
     const cleanUrl = String(startUrl || "").trim();
 

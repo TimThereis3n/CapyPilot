@@ -125,6 +125,7 @@ export class VoiceController {
 
     this.mode = "idle"; // "idle" | "ptt" | "vad_listening" | "vad_speaking"
     this.engine = "native_gemini"; // "native_gemini" | "web_speech"
+    this.lang = "zh";
 
     this.stream = null;
     this.audioCtx = null;
@@ -153,6 +154,7 @@ export class VoiceController {
 
   async ensureMicStream() {
     if (this.stream && this.stream.active) return this.stream;
+    const isEn = this.lang === "en";
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -166,9 +168,17 @@ export class VoiceController {
       const name = (err && err.name) || "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
         this.onNeedPermission();
-        throw new Error("请在新打开的授权页点击「允许麦克风」，授权后即可语音控制。");
+        throw new Error(
+          isEn
+            ? "Please click Allow Microphone in the opened permission tab to enable voice control."
+            : "请在新打开的授权页点击「允许麦克风」，授权后即可语音控制。"
+        );
       }
-      throw new Error(`无法打开麦克风: ${(err && err.message) || name || "未知错误"}`);
+      throw new Error(
+        isEn
+          ? `Unable to open microphone: ${(err && err.message) || name || "unknown error"}`
+          : `无法打开麦克风: ${(err && err.message) || name || "未知错误"}`
+      );
     }
   }
 
@@ -282,8 +292,9 @@ export class VoiceController {
     return true;
   }
 
-  async startPushToTalk(engine = "native_gemini") {
+  async startPushToTalk(engine = "native_gemini", lang = "zh") {
     this.engine = engine;
+    this.lang = lang || "zh";
     stopSpeaking();
 
     if (engine === "web_speech") {
@@ -317,12 +328,17 @@ export class VoiceController {
     this.stop();
     const sent = this.emitEncodedAudio(chunks);
     if (!sent) {
-      this.onError("说话时间太短，没有录到有效语音，请重试。");
+      this.onError(
+        this.lang === "en"
+          ? "Recording was too short. Please try speaking again."
+          : "说话时间太短，没有录到有效语音，请重试。"
+      );
     }
   }
 
-  async toggleHandsFree(engine = "native_gemini") {
+  async toggleHandsFree(engine = "native_gemini", lang = "zh") {
     this.engine = engine;
+    this.lang = lang || "zh";
     if (this.isHandsFree) {
       this.stop();
       return false;
@@ -361,9 +377,14 @@ export class VoiceController {
   }
 
   async startWebSpeech(continuous) {
+    const isEn = this.lang === "en";
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
-      this.onError("当前浏览器不支持 Web Speech API，请切回「原生多模态语音（推荐）」。");
+      this.onError(
+        isEn
+          ? "Web Speech API is not supported in this browser. Switch back to Gemini Native Audio."
+          : "当前浏览器不支持 Web Speech API，请切回「原生多模态语音（推荐）」。"
+      );
       return;
     }
     try {
@@ -377,7 +398,7 @@ export class VoiceController {
     }
 
     const rec = new SpeechRec();
-    rec.lang = "zh-CN";
+    rec.lang = isEn ? "en-US" : "zh-CN";
     rec.continuous = continuous;
     rec.interimResults = true;
     this.recognition = rec;
@@ -417,10 +438,14 @@ export class VoiceController {
         this.onNeedPermission();
         this.stop();
       } else if (e.error === "network") {
-        this.onError("浏览器内置语音服务连不通（校园网/代理环境常见），建议在设置里使用「原生多模态语音（推荐）」。");
+        this.onError(
+          isEn
+            ? "Browser speech service is unreachable. Switch to Gemini Native Audio in Settings."
+            : "浏览器内置语音服务连不通（校园网/代理环境常见），建议在设置里使用「原生多模态语音（推荐）」。"
+        );
         this.stop();
       } else if (e.error !== "no-speech" && e.error !== "aborted") {
-        this.onError(`语音识别错误: ${e.error}`);
+        this.onError(isEn ? `Speech recognition error: ${e.error}` : `语音识别错误: ${e.error}`);
       }
     };
 

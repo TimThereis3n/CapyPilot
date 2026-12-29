@@ -21,6 +21,7 @@
     "input:not([type='hidden'])",
     "textarea",
     "select",
+    "[onclick]",
     "[role='button']",
     "[role='link']",
     "[role='menuitem']",
@@ -69,7 +70,13 @@
     if (el.tagName === "SELECT") {
       const selected = el.options && el.selectedIndex >= 0 ? cleanText(el.options[el.selectedIndex].textContent, 30) : "";
       const aria = cleanText(el.getAttribute("aria-label") || el.getAttribute("name") || el.getAttribute("title"), 30);
-      return [aria ? `下拉:${aria}` : "下拉选择框", selected ? `当前:${selected}` : ""].filter(Boolean).join(" | ");
+      const isEn = activeLang === "en";
+      return [
+        aria ? (isEn ? `Dropdown:${aria}` : `下拉:${aria}`) : isEn ? "Dropdown" : "下拉选择框",
+        selected ? (isEn ? `Selected:${selected}` : `当前:${selected}`) : ""
+      ]
+        .filter(Boolean)
+        .join(" | ");
     }
 
     const aria = cleanText(el.getAttribute("aria-label"), 60);
@@ -77,6 +84,13 @@
     const placeholder = cleanText(el.getAttribute("placeholder"), 50);
     const alt = el.tagName === "IMG" ? cleanText(el.getAttribute("alt"), 50) : "";
     let text = cleanText(el.innerText || el.textContent, 70);
+
+    if (!text && el.tagName === "INPUT") {
+      const inputType = String(el.getAttribute("type") || "").toLowerCase();
+      if (inputType === "button" || inputType === "submit" || inputType === "reset") {
+        text = cleanText(el.value, 60);
+      }
+    }
 
     if (!text && !aria && !title) {
       const img = el.querySelector("img[alt]");
@@ -155,7 +169,7 @@
         }
 
         if (childDoc && childDoc.documentElement) {
-          sameOriginDocs.push(childDoc);
+          sameOriginDocs.push({ doc: childDoc, offsetX: absLeft, offsetY: absTop });
           collectElementsDeep(
             childDoc,
             results,
@@ -179,17 +193,91 @@
     }
   }
 
+  const ICON_HINT_RE = /arrow|caret|chevron|dropdown|toggle|expand|collapse|submenu|sub-?menu|menu-?btn|hamburger|close|icon|more|down|tri/i;
+
   function isLikelyClickableContainer(el) {
     if (!el || el.nodeType !== 1) return false;
     const win = getElWindow(el);
     const style = win.getComputedStyle(el);
     if (style.cursor !== "pointer") return false;
     const tag = el.tagName.toLowerCase();
-    if (["div", "li", "span", "ytd-compact-video-renderer", "ytd-video-renderer"].includes(tag)) {
+    if (["a", "div", "li", "span", "ytd-compact-video-renderer", "ytd-video-renderer"].includes(tag)) {
       const rect = el.getBoundingClientRect();
       return rect.width >= 20 && rect.height >= 20 && rect.width < win.innerWidth * 0.95 && rect.height < 420;
     }
     return false;
+  }
+
+  function isLikelyIconToggle(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName.toLowerCase();
+    if (!["span", "i", "em", "b", "div", "button", "a", "svg"].includes(tag)) return false;
+    if (el.childElementCount > 2) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10 || rect.width > 72 || rect.height > 72) return false;
+    if (cleanText(el.innerText || el.textContent, 10).length > 0) return false;
+
+    const win = getElWindow(el);
+    const style = win.getComputedStyle(el);
+    const cls = typeof el.className === "string" ? el.className : (el.getAttribute("class") || "");
+    const idStr = el.id || "";
+    const hasIconHint = ICON_HINT_RE.test(cls) || ICON_HINT_RE.test(idStr);
+    const isPointer = style.cursor === "pointer" || tag === "button" || el.hasAttribute("onclick") || el.getAttribute("role") === "button";
+
+    if (tag === "svg") {
+      // Only register standalone clickable SVGs whose immediate parent isn't already a button/a/icon wrapper
+      const parent = el.parentElement;
+      if (parent && ["button", "a", "span", "i"].includes(parent.tagName.toLowerCase())) {
+        const pr = parent.getBoundingClientRect();
+        if (pr.width <= 72 && pr.height <= 72) return false;
+      }
+      return isPointer || hasIconHint;
+    }
+
+    if (hasIconHint) return true;
+    if (isPointer) {
+      if (el.querySelector("svg, img")) return true;
+      const before = win.getComputedStyle(el, "::before");
+      const after = win.getComputedStyle(el, "::after");
+      const hasPseudo =
+        (before && before.content && before.content !== "none" && before.content !== "normal") ||
+        (after && after.content && after.content !== "none" && after.content !== "normal");
+      if (hasPseudo) return true;
+      if (style.backgroundImage && style.backgroundImage !== "none") return true;
+      // CSS border-triangle / rotated-border chevron (e.g., border-right + border-bottom)
+      const bw =
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.borderRightWidth) +
+        parseFloat(style.borderBottomWidth) +
+        parseFloat(style.borderLeftWidth);
+      if (bw > 0) return true;
+    }
+    return false;
+  }
+
+  function inferIconContextLabel(el) {
+    const isEn = activeLang === "en";
+    const cls = `${typeof el.className === "string" ? el.className : (el.getAttribute("class") || "")} ${el.id || ""}`;
+    if (/close|dismiss/i.test(cls)) return isEn ? "Close icon" : "关闭图标";
+    if (/hamburger|menu-?btn|nav-?btn/i.test(cls)) return isEn ? "Menu icon" : "菜单图标";
+
+    const row =
+      (el.closest && el.closest("li, tr, [role='menuitem'], [role='treeitem'], .nav-item, .menu-item")) ||
+      el.parentElement;
+    let rowText = "";
+    if (row) {
+      const rowRect = row.getBoundingClientRect();
+      if (rowRect.height <= 120) {
+        rowText = cleanText(row.innerText || row.textContent, 24);
+      }
+    }
+    const isChevron = /arrow|caret|chevron|dropdown|toggle|expand|sub|down|tri/i.test(cls) || Boolean(rowText);
+    if (rowText) {
+      return isEn
+        ? `${isChevron ? "Dropdown arrow" : "Icon button"} (beside "${rowText}")`
+        : `${isChevron ? "下拉展开图标" : "图标按钮"}（${rowText}右侧）`;
+    }
+    return isEn ? "Icon button" : "图标按钮";
   }
 
   function extractReadableDigest(maxChars = 550, sameOriginDocs = []) {
@@ -200,7 +288,9 @@
 
     if (text.length < 180 && sameOriginDocs.length > 0) {
       const extras = [];
-      for (const doc of sameOriginDocs.slice(0, 3)) {
+      for (const item of sameOriginDocs.slice(0, 3)) {
+        const doc = item && item.doc ? item.doc : item;
+        if (!doc) continue;
         const subMain =
           doc.querySelector("article, main, [role='main'], .content, #content") || doc.body;
         const subText = subMain ? cleanText(subMain.innerText, Math.floor(maxChars / 2)) : "";
@@ -221,27 +311,61 @@
     const sameOriginDocs = [];
     collectElementsDeep(document, rawCandidates, 0, 0, 0, !IS_TOP_FRAME, crossOriginFrames, sameOriginDocs);
 
-    const extraNodes = document.querySelectorAll("div, li, span");
+    const extraScanTargets = [
+      { doc: document, offsetX: 0, offsetY: 0, inIframe: !IS_TOP_FRAME },
+      ...sameOriginDocs.slice(0, 4).map((d) => ({
+        doc: d.doc,
+        offsetX: d.offsetX,
+        offsetY: d.offsetY,
+        inIframe: true
+      }))
+    ];
     let extraCount = 0;
-    for (const el of extraNodes) {
-      if (extraCount >= 80) break;
-      if (
-        el.childElementCount <= 4 &&
-        isLikelyClickableContainer(el) &&
-        isElementVisible(el) &&
-        cleanText(el.innerText, 40).length >= 1
-      ) {
-        rawCandidates.push({ el, offsetX: 0, offsetY: 0, inIframe: !IS_TOP_FRAME });
-        extraCount++;
+    let iconCount = 0;
+    for (const target of extraScanTargets) {
+      if ((extraCount >= 110 && iconCount >= 35) || !target.doc) break;
+      let extraNodes = [];
+      try {
+        extraNodes = target.doc.querySelectorAll("a, div, li, span, i, em, b, button, svg");
+      } catch (_) {
+        continue;
+      }
+      for (const el of extraNodes) {
+        if (extraCount >= 110 && iconCount >= 35) break;
+        if (!isElementVisible(el)) continue;
+        if (
+          extraCount < 110 &&
+          el.childElementCount <= 4 &&
+          isLikelyClickableContainer(el) &&
+          cleanText(el.innerText, 40).length >= 1
+        ) {
+          rawCandidates.push({
+            el,
+            offsetX: target.offsetX,
+            offsetY: target.offsetY,
+            inIframe: target.inIframe
+          });
+          extraCount++;
+        } else if (iconCount < 35 && isLikelyIconToggle(el)) {
+          rawCandidates.push({
+            el,
+            offsetX: target.offsetX,
+            offsetY: target.offsetY,
+            inIframe: target.inIframe,
+            isIconToggle: true
+          });
+          iconCount++;
+        }
       }
     }
 
     const seen = new Set();
     const scored = [];
-    const vh = window.innerHeight || document.documentElement.clientHeight;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 1;
 
     for (const cand of rawCandidates) {
-      const { el, offsetX, offsetY, inIframe } = cand;
+      const { el, offsetX, offsetY, inIframe, isIconToggle } = cand;
       if (seen.has(el)) continue;
       seen.add(el);
       if (el.closest && el.closest("#capy-pilot-overlay-root")) continue;
@@ -254,10 +378,14 @@
       const absBottom = rawRect.bottom + offsetY;
       if (!isRectInViewport(absLeft, absTop, absRight, absBottom)) continue;
 
-      const label = getElementLabel(el);
+      let label = getElementLabel(el);
       const tag = el.tagName.toLowerCase();
       const role = el.getAttribute("role") || "";
       const isInput = tag === "input" || tag === "textarea" || tag === "select";
+
+      if (!label && (isIconToggle || isLikelyIconToggle(el))) {
+        label = inferIconContextLabel(el);
+      }
 
       if (!label && !isInput) continue;
 
@@ -267,7 +395,15 @@
 
       let priority = 0;
       if (absTop >= 0 && absBottom <= vh) priority += 10;
-      if (tag === "a" || tag === "button" || isInput || role === "tab" || role === "menuitem" || role === "combobox") {
+      if (
+        tag === "a" ||
+        tag === "button" ||
+        isInput ||
+        role === "tab" ||
+        role === "menuitem" ||
+        role === "combobox" ||
+        el.hasAttribute("onclick")
+      ) {
         priority += 6;
       }
       if (
@@ -325,12 +461,16 @@
       currentLabels.add(labelKey);
       const isNew = lastSnapshotLabels.size > 0 && !lastSnapshotLabels.has(labelKey);
 
+      // Normalize element center coordinates to 0..1000 viewport space so snapshot @x,y matches click_xy 1:1
+      const normX = Math.max(0, Math.min(1000, Math.round(((item.absLeft + item.width / 2) / vw) * 1000)));
+      const normY = Math.max(0, Math.min(1000, Math.round(((item.absTop + item.height / 2) / vh) * 1000)));
+
       const entry = {
         id,
         tag: item.role ? `${item.tag}[${item.role}]` : item.tag,
-        text: item.label || "(输入框)",
-        x: Math.round(item.absLeft + item.width / 2),
-        y: Math.round(item.absTop + item.height / 2),
+        text: item.label || (activeLang === "en" ? "(input)" : "(输入框)"),
+        x: normX,
+        y: normY,
         isNew
       };
 
@@ -348,7 +488,7 @@
         entry.inputType = item.el.getAttribute("type") || item.tag;
         if (entry.inputType === "checkbox" || entry.inputType === "radio") {
           entry.checked = Boolean(item.el.checked);
-        } else if (item.el.value) {
+        } else if (item.el.value && entry.inputType !== "button" && entry.inputType !== "submit" && entry.inputType !== "reset") {
           entry.value = cleanText(item.el.value, 40);
         }
       }
@@ -378,7 +518,7 @@
       url: window.location.href,
       title: document.title || "",
       scrollY: Math.round(window.scrollY),
-      viewportWidth: window.innerWidth || document.documentElement.clientWidth || 0,
+      viewportWidth: vw,
       viewportHeight: vh,
       scrollHeight: document.documentElement.scrollHeight || 0,
       headings: headingTexts,
@@ -401,6 +541,10 @@
   };
 
   // --- Visual Highlight Overlay ---
+  let overlayFadeTimer = null;
+  let overlayClearTimer = null;
+  let overlaySticky = false;
+
   function getOverlayRoot() {
     let root = document.getElementById("capy-pilot-overlay-root");
     if (!root) {
@@ -410,20 +554,69 @@
         position: "fixed",
         inset: "0",
         pointerEvents: "none",
-        zIndex: "2147483647"
+        zIndex: "2147483647",
+        opacity: "1",
+        transition: "opacity 220ms ease"
       });
       document.documentElement.appendChild(root);
     }
     return root;
   }
 
-  function clearOverlay() {
-    const root = document.getElementById("capy-pilot-overlay-root");
-    if (root) root.innerHTML = "";
+  function cancelOverlayTimers() {
+    if (overlayFadeTimer) {
+      clearTimeout(overlayFadeTimer);
+      overlayFadeTimer = null;
+    }
+    if (overlayClearTimer) {
+      clearTimeout(overlayClearTimer);
+      overlayClearTimer = null;
+    }
   }
 
-  function showHighlight(el, caption, color = "#FACC15", offsetX = 0, offsetY = 0) {
+  function clearOverlay() {
+    cancelOverlayTimers();
+    overlaySticky = false;
+    const root = document.getElementById("capy-pilot-overlay-root");
+    if (root) {
+      root.innerHTML = "";
+      root.style.opacity = "1";
+    }
+  }
+
+  function scheduleOverlayAutoHide(delayMs = 1300) {
+    if (overlaySticky) return;
+    cancelOverlayTimers();
+    overlayFadeTimer = setTimeout(() => {
+      const root = document.getElementById("capy-pilot-overlay-root");
+      if (root) root.style.opacity = "0";
+      overlayClearTimer = setTimeout(() => {
+        clearOverlay();
+      }, 240);
+    }, delayMs);
+  }
+
+  // Immediately clear non-sticky highlights if the user clicks or scrolls the page manually
+  window.addEventListener(
+    "pointerdown",
+    (ev) => {
+      if (ev.isTrusted && !overlaySticky) clearOverlay();
+    },
+    { capture: true, passive: true }
+  );
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (!overlaySticky && overlayFadeTimer) clearOverlay();
+    },
+    { passive: true }
+  );
+
+  function showHighlight(el, caption, color = "#FACC15", offsetX = 0, offsetY = 0, { sticky = false, autoHideMs = 1800 } = {}) {
+    cancelOverlayTimers();
+    overlaySticky = Boolean(sticky);
     const root = getOverlayRoot();
+    root.style.opacity = "1";
     root.innerHTML = "";
     if (!el) return;
     const rawRect = el.getBoundingClientRect();
@@ -468,10 +661,16 @@
 
     root.appendChild(box);
     root.appendChild(tag);
+    if (!overlaySticky) {
+      scheduleOverlayAutoHide(autoHideMs);
+    }
   }
 
-  function showPointHighlight(px, py, caption, color = "#FACC15") {
+  function showPointHighlight(px, py, caption, color = "#FACC15", { sticky = false, autoHideMs = 1800 } = {}) {
+    cancelOverlayTimers();
+    overlaySticky = Boolean(sticky);
     const root = getOverlayRoot();
+    root.style.opacity = "1";
     root.innerHTML = "";
 
     const ring = document.createElement("div");
@@ -523,6 +722,9 @@
     root.appendChild(ring);
     root.appendChild(dot);
     root.appendChild(tag);
+    if (!overlaySticky) {
+      scheduleOverlayAutoHide(autoHideMs);
+    }
   }
 
   // Deep coordinate hit-testing across open Shadow DOM and same-origin iframes
@@ -590,6 +792,8 @@
       let settled = false;
       let quietTimer = null;
       let urlChanged = false;
+      let pendingIframeLoads = 0;
+      const watchedIframes = new Set();
 
       const finish = () => {
         if (settled) return;
@@ -608,9 +812,34 @@
         });
       };
 
-      const resetQuiet = () => {
+      const resetQuiet = (overrideMs) => {
         if (quietTimer) clearTimeout(quietTimer);
-        quietTimer = setTimeout(finish, quietMs);
+        const waitMs = pendingIframeLoads > 0 ? Math.max(overrideMs || quietMs, 1100) : (overrideMs || quietMs);
+        quietTimer = setTimeout(finish, waitMs);
+      };
+
+      const watchIframe = (iframe) => {
+        if (!iframe || watchedIframes.has(iframe)) return;
+        watchedIframes.add(iframe);
+        let isLoading = true;
+        try {
+          const doc = iframe.contentDocument;
+          if (doc && doc.readyState === "complete" && doc.body && doc.body.childElementCount > 0) {
+            isLoading = false;
+          }
+        } catch (_) {
+          isLoading = false;
+        }
+        if (!isLoading) return;
+        pendingIframeLoads += 1;
+        const onDone = () => {
+          pendingIframeLoads = Math.max(0, pendingIframeLoads - 1);
+          addedElements += 3;
+          resetQuiet(260);
+        };
+        iframe.addEventListener("load", onDone, { once: true });
+        iframe.addEventListener("error", onDone, { once: true });
+        resetQuiet(1200);
       };
 
       const onMutations = (mutations) => {
@@ -618,6 +847,18 @@
         for (const m of mutations) {
           if (m.addedNodes && m.addedNodes.length > 0) {
             addedElements += m.addedNodes.length;
+            for (const node of m.addedNodes) {
+              if (node && node.nodeType === 1) {
+                if (node.tagName === "IFRAME" || node.tagName === "FRAME") {
+                  watchIframe(node);
+                } else if (node.querySelectorAll) {
+                  node.querySelectorAll("iframe, frame").forEach(watchIframe);
+                }
+              }
+            }
+          }
+          if (m.type === "attributes" && m.target && (m.target.tagName === "IFRAME" || m.target.tagName === "FRAME")) {
+            watchIframe(m.target);
           }
         }
         if (window.location.href !== beforeUrl) {
@@ -631,7 +872,7 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["class", "style", "aria-expanded", "hidden", "open"]
+        attributeFilter: ["class", "style", "src", "aria-expanded", "hidden", "open"]
       });
 
       let subObserver = null;
@@ -642,7 +883,7 @@
             childList: true,
             subtree: true,
             attributes: true,
-            attributeFilter: ["class", "style", "aria-expanded", "hidden", "open"]
+            attributeFilter: ["class", "style", "src", "aria-expanded", "hidden", "open"]
           });
         } catch (_) {
           subObserver = null;
@@ -718,7 +959,11 @@
     el.dispatchEvent(new Evt("change", { bubbles: true }));
   }
 
-  async function executeAction(action, safeMode = true) {
+  let activeLang = "zh";
+
+  async function executeAction(action, safeMode = true, lang = "zh") {
+    const isEn = (lang || (action && action.lang) || activeLang) === "en";
+    activeLang = isEn ? "en" : "zh";
     const beforeUrl = window.location.href;
     const type = action.type;
 
@@ -730,7 +975,7 @@
         urlChanged: window.location.href !== beforeUrl,
         newUrl: window.location.href,
         domChanged: true,
-        summary: `等待了 ${ms}ms`
+        summary: isEn ? `Waited ${ms}ms` : `等待了 ${ms}ms`
       };
     }
 
@@ -743,11 +988,12 @@
       else window.scrollBy({ top: amount, behavior: "smooth" });
 
       const settle = await waitForPageSettle(beforeUrl, 1200, 320);
+      const dirZh = dir === "up" ? "上" : dir === "top" ? "顶部" : dir === "bottom" ? "底部" : "下";
       return {
         executed: true,
         ...settle,
         domChanged: true,
-        summary: `已向${dir === "up" ? "上" : dir === "top" ? "顶部" : dir === "bottom" ? "底部" : "下"}滚动页面`
+        summary: isEn ? `Scrolled ${dir}` : `已向${dirZh}滚动页面`
       };
     }
 
@@ -766,7 +1012,7 @@
       return {
         executed: true,
         ...settle,
-        summary: `按下按键 ${key}`
+        summary: isEn ? `Pressed ${key}` : `按下按键 ${key}`
       };
     }
 
@@ -774,7 +1020,12 @@
       const nx = Number(action.x);
       const ny = Number(action.y);
       if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
-        return { executed: false, error: "click_xy 需要提供有效的归一化坐标 x 和 y（0~1000）" };
+        return {
+          executed: false,
+          error: isEn
+            ? "click_xy requires valid normalized x and y coordinates (0-1000)"
+            : "click_xy 需要提供有效的归一化坐标 x 和 y（0~1000）"
+        };
       }
       const clampedX = Math.max(0, Math.min(1000, nx));
       const clampedY = Math.max(0, Math.min(1000, ny));
@@ -788,37 +1039,125 @@
         return {
           executed: false,
           crossOriginFrameHit: hit.crossOriginFrameHit,
-          error: "坐标命中跨域 iframe，正在转交子帧执行"
+          error: isEn ? "Forwarding click into cross-origin iframe" : "坐标命中跨域 iframe，正在转交子帧执行"
         };
       }
       if (!hit.el) {
-        return { executed: false, error: `坐标 (${clampedX}, ${clampedY}) 处未命中可点击元素` };
+        return {
+          executed: false,
+          error: isEn
+            ? `No clickable element found at (${clampedX}, ${clampedY})`
+            : `坐标 (${clampedX}, ${clampedY}) 处未命中可点击元素`
+        };
       }
 
-      const clickable =
-        (hit.el.closest && hit.el.closest("a, button, [role='button'], [role='link'], input, select, label")) ||
-        hit.el;
-      const label = getElementLabel(clickable) || getElementLabel(hit.el) || `(${clampedX},${clampedY})`;
+      let targetX = px;
+      let targetY = py;
+      let targetLocalX = hit.localX;
+      let targetLocalY = hit.localY;
+
+      // Resolve SVG inner shapes (<path>, <polyline>, etc.) up to their <svg> or compact icon wrapper (never jumping across <a>)
+      let directEl = hit.el;
+      if (directEl && directEl.namespaceURI === "http://www.w3.org/2000/svg" && directEl.tagName.toLowerCase() !== "svg") {
+        const parentSvg = directEl.closest ? directEl.closest("svg") : null;
+        if (parentSvg) directEl = parentSvg;
+      }
+      if (directEl && directEl.tagName.toLowerCase() === "svg" && directEl.parentElement) {
+        const p = directEl.parentElement;
+        const pTag = p.tagName.toLowerCase();
+        const pr = p.getBoundingClientRect();
+        if (["span", "i", "em", "b", "button", "div"].includes(pTag) && pr.width <= 72 && pr.height <= 72) {
+          directEl = p;
+        }
+      }
+
+      const directTag = (directEl.tagName || "").toUpperCase();
+      const directCls = `${typeof directEl.className === "string" ? directEl.className : (directEl.getAttribute?.("class") || "")} ${directEl.id || ""}`;
+      const isDirectIconOrMedia =
+        directTag === "CANVAS" ||
+        directTag === "VIDEO" ||
+        directTag === "SVG" ||
+        directTag === "I" ||
+        ICON_HINT_RE.test(directCls) ||
+        isLikelyIconToggle(directEl) ||
+        (directEl.nodeType === 1 && getElWindow(directEl).getComputedStyle(directEl).cursor === "pointer");
+
+      // Preserve direct clicks on icons/chevrons so their own JS listeners (and stopPropagation) fire before any ancestor <a>
+      let clickable = isDirectIconOrMedia
+        ? directEl
+        : (directEl.closest &&
+            directEl.closest("a, button, [role='button'], [role='link'], [onclick], input, select, textarea, label")) ||
+          null;
+
+      // If click_xy landed on empty non-interactive whitespace, magnetically snap ONLY to a compact/centered control nearby (never a wide row link)
+      if (!clickable && elementRegistry.size > 0) {
+        let bestDist = 20;
+        let bestSnap = null;
+        for (const rec of elementRegistry.values()) {
+          if (!rec || !rec.el || !rec.el.isConnected || !isElementVisible(rec.el)) continue;
+          const r = rec.el.getBoundingClientRect();
+          const left = r.left + (rec.offsetX || 0);
+          const top = r.top + (rec.offsetY || 0);
+          const right = r.right + (rec.offsetX || 0);
+          const bottom = r.bottom + (rec.offsetY || 0);
+          const cx = (left + right) / 2;
+          const cy = (top + bottom) / 2;
+          const centerDist = Math.hypot(px - cx, py - cy);
+          if (centerDist > 44 && r.width > 96) continue;
+          const dx = px < left ? left - px : px > right ? px - right : 0;
+          const dy = py < top ? top - py : py > bottom ? py - bottom : 0;
+          const dist = Math.hypot(dx, dy);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestSnap = {
+              el: rec.el,
+              cx: Math.round(cx),
+              cy: Math.round(cy),
+              localX: Math.round(r.left + r.width / 2),
+              localY: Math.round(r.top + r.height / 2)
+            };
+          }
+        }
+        if (bestSnap) {
+          clickable = bestSnap.el;
+          targetX = bestSnap.cx;
+          targetY = bestSnap.cy;
+          targetLocalX = bestSnap.localX;
+          targetLocalY = bestSnap.localY;
+        }
+      }
+
+      if (!clickable) clickable = directEl;
+      const label =
+        getElementLabel(clickable) ||
+        (isLikelyIconToggle(clickable) ? inferIconContextLabel(clickable) : "") ||
+        getElementLabel(hit.el) ||
+        `(${clampedX},${clampedY})`;
 
       if (safeMode && !action.confirmed && isSensitiveElement(clickable)) {
-        showPointHighlight(px, py, `等待确认: ${label}`, "#f59e0b");
+        showPointHighlight(targetX, targetY, isEn ? `Confirm: ${label}` : `等待确认: ${label}`, "#f59e0b", { sticky: true });
         return {
           executed: false,
           requiresConfirmation: true,
           targetLabel: label,
-          summary: `坐标命中敏感元素「${label}」，等待你的确认`
+          summary: isEn
+            ? `Sensitive element "${label}" requires confirmation`
+            : `坐标命中敏感元素「${label}」，等待你的确认`
         };
       }
 
-      showPointHighlight(px, py, `坐标点击 (${clampedX},${clampedY})`);
+      showPointHighlight(targetX, targetY, isEn ? `Click (${clampedX},${clampedY})` : `坐标点击 (${clampedX},${clampedY})`);
       await new Promise((r) => setTimeout(r, 110));
-      dispatchPointerSequence(clickable, "click", { x: hit.localX, y: hit.localY });
+      dispatchPointerSequence(clickable, "click", { x: targetLocalX, y: targetLocalY });
       const settle = await waitForPageSettle(beforeUrl, 2400, 380, clickable.ownerDocument);
+      scheduleOverlayAutoHide(420);
       return {
         executed: true,
         ...settle,
         targetLabel: label,
-        summary: `坐标点击 (${clampedX},${clampedY})「${label}」${settle.urlChanged ? "（页面已跳转）" : settle.addedElements > 0 ? `（页面更新 +${settle.addedElements}）` : ""}`
+        summary: isEn
+          ? `Clicked (${clampedX},${clampedY}) "${label}"${settle.urlChanged ? " (navigated)" : settle.addedElements > 0 ? ` (+${settle.addedElements} elements)` : ""}`
+          : `坐标点击 (${clampedX},${clampedY})「${label}」${settle.urlChanged ? "（页面已跳转）" : settle.addedElements > 0 ? `（页面更新 +${settle.addedElements}）` : ""}`
       };
     }
 
@@ -830,29 +1169,40 @@
     if (!el || !el.isConnected) {
       return {
         executed: false,
-        error: `元素 [${action.element_id}] 已失效或不在当前页面中（页面可能已刷新）`
+        error: isEn
+          ? `Element [${action.element_id}] is no longer on the page (page may have updated)`
+          : `元素 [${action.element_id}] 已失效或不在当前页面中（页面可能已刷新）`
       };
     }
 
     const label = getElementLabel(el) || `#${action.element_id}`;
 
     if (type === "click" && safeMode && !action.confirmed && isSensitiveElement(el)) {
-      showHighlight(el, `等待确认: ${label}`, "#f59e0b", offsetX, offsetY);
+      showHighlight(el, isEn ? `Confirm: ${label}` : `等待确认: ${label}`, "#f59e0b", offsetX, offsetY, { sticky: true });
       return {
         executed: false,
         requiresConfirmation: true,
         targetLabel: label,
-        summary: `检测到敏感按钮「${label}」，等待你的确认`
+        summary: isEn
+          ? `Sensitive button "${label}" requires confirmation`
+          : `检测到敏感按钮「${label}」，等待你的确认`
       };
     }
 
     el.scrollIntoView({ behavior: "instant", block: "center", inline: "nearest" });
-    const captionMap = {
-      hover: `悬停 [${action.element_id}] ${label}`,
-      type: `输入 [${action.element_id}]`,
-      select_option: `选择 [${action.element_id}] → ${action.value || ""}`,
-      click: `点击 [${action.element_id}] ${label}`
-    };
+    const captionMap = isEn
+      ? {
+          hover: `Hover [${action.element_id}] ${label}`,
+          type: `Type [${action.element_id}]`,
+          select_option: `Select [${action.element_id}] → ${action.value || ""}`,
+          click: `Click [${action.element_id}] ${label}`
+        }
+      : {
+          hover: `悬停 [${action.element_id}] ${label}`,
+          type: `输入 [${action.element_id}]`,
+          select_option: `选择 [${action.element_id}] → ${action.value || ""}`,
+          click: `点击 [${action.element_id}] ${label}`
+        };
     showHighlight(
       el,
       captionMap[type] || `${type} [${action.element_id}]`,
@@ -871,9 +1221,12 @@
           opts.find((o) => cleanText(o.textContent, 60).toLowerCase() === wanted || String(o.value).toLowerCase() === wanted) ||
           opts.find((o) => cleanText(o.textContent, 60).toLowerCase().includes(wanted));
         if (!matched) {
+          scheduleOverlayAutoHide(420);
           return {
             executed: false,
-            error: `下拉框 [${action.element_id}] 中未找到选项「${action.value}」`
+            error: isEn
+              ? `Option "${action.value}" not found in dropdown [${action.element_id}]`
+              : `下拉框 [${action.element_id}] 中未找到选项「${action.value}」`
           };
         }
         const win = getElWindow(el);
@@ -883,33 +1236,42 @@
         el.dispatchEvent(new Evt("input", { bubbles: true }));
         el.dispatchEvent(new Evt("change", { bubbles: true }));
         const settle = await waitForPageSettle(beforeUrl, 2200, 380, el.ownerDocument);
+        scheduleOverlayAutoHide(420);
         const chosenText = cleanText(matched.textContent, 40);
         return {
           executed: true,
           ...settle,
           domChanged: true,
           targetLabel: chosenText,
-          summary: `已在下拉框 [${action.element_id}] 选中「${chosenText}」`
+          summary: isEn
+            ? `Selected "${chosenText}" in [${action.element_id}]`
+            : `已在下拉框 [${action.element_id}] 选中「${chosenText}」`
         };
       }
       dispatchPointerSequence(el, "click");
       const settle = await waitForPageSettle(beforeUrl, 1600, 350, el.ownerDocument);
+      scheduleOverlayAutoHide(420);
       return {
         executed: true,
         ...settle,
         targetLabel: label,
-        summary: `已展开自定义下拉控件 [${action.element_id}]「${label}」`
+        summary: isEn
+          ? `Opened custom dropdown [${action.element_id}] "${label}"`
+          : `已展开自定义下拉控件 [${action.element_id}]「${label}」`
       };
     }
 
     if (type === "hover") {
       dispatchPointerSequence(el, "hover");
       const settle = await waitForPageSettle(beforeUrl, 1600, 360, el.ownerDocument);
+      scheduleOverlayAutoHide(420);
       return {
         executed: true,
         ...settle,
         targetLabel: label,
-        summary: `悬停在 [${action.element_id}]「${label}」${settle.addedElements > 0 ? `（展开了 ${settle.addedElements} 个新元素）` : ""}`
+        summary: isEn
+          ? `Hovered [${action.element_id}] "${label}"${settle.addedElements > 0 ? ` (+${settle.addedElements} elements)` : ""}`
+          : `悬停在 [${action.element_id}]「${label}」${settle.addedElements > 0 ? `（展开了 ${settle.addedElements} 个新元素）` : ""}`
       };
     }
 
@@ -924,27 +1286,33 @@
         if (el.form) el.form.requestSubmit?.();
       }
       const settle = await waitForPageSettle(beforeUrl, 1800, 350, el.ownerDocument);
+      scheduleOverlayAutoHide(420);
       return {
         executed: true,
         ...settle,
         domChanged: true,
         targetLabel: label,
-        summary: `在 [${action.element_id}] 输入「${text}」${action.submit ? "并回车" : ""}`
+        summary: isEn
+          ? `Typed "${text}" into [${action.element_id}]${action.submit ? " and submitted" : ""}`
+          : `在 [${action.element_id}] 输入「${text}」${action.submit ? "并回车" : ""}`
       };
     }
 
     if (type === "click") {
       dispatchPointerSequence(el, "click");
       const settle = await waitForPageSettle(beforeUrl, 2400, 380, el.ownerDocument);
+      scheduleOverlayAutoHide(420);
       return {
         executed: true,
         ...settle,
         targetLabel: label,
-        summary: `点击了 [${action.element_id}]「${label}」${settle.urlChanged ? "（页面已跳转）" : settle.addedElements > 0 ? `（页面更新 +${settle.addedElements}）` : ""}`
+        summary: isEn
+          ? `Clicked [${action.element_id}] "${label}"${settle.urlChanged ? " (navigated)" : settle.addedElements > 0 ? ` (+${settle.addedElements} elements)` : ""}`
+          : `点击了 [${action.element_id}]「${label}」${settle.urlChanged ? "（页面已跳转）" : settle.addedElements > 0 ? `（页面更新 +${settle.addedElements}）` : ""}`
       };
     }
 
-    return { executed: false, error: `不支持的动作类型: ${type}` };
+    return { executed: false, error: isEn ? `Unsupported action: ${type}` : `不支持的动作类型: ${type}` };
   }
 
   // --- Lightweight Event-Driven Live Vision Watcher (Top Frame Only) ---
@@ -972,12 +1340,13 @@
     liveScrollTimer = setTimeout(() => {
       if (Math.abs(window.scrollY - liveLastNotifiedY) >= 180) {
         liveLastNotifiedY = window.scrollY;
-        emitLiveVisualHint("页面滚动");
+        emitLiveVisualHint(activeLang === "en" ? "Page scrolled" : "页面滚动");
       }
     }, 950);
   }
 
-  function setLiveWatchMode(enabled) {
+  function setLiveWatchMode(enabled, lang = null) {
+    if (lang) activeLang = lang === "en" ? "en" : "zh";
     if (!IS_TOP_FRAME) return;
     const next = Boolean(enabled);
     if (next === liveWatchEnabled) return;
@@ -1014,7 +1383,7 @@
         if (liveDomTimer) clearTimeout(liveDomTimer);
         liveDomTimer = setTimeout(() => {
           livePendingNodes = 0;
-          emitLiveVisualHint("界面内容更新");
+          emitLiveVisualHint(activeLang === "en" ? "Page updated" : "界面内容更新");
         }, 1100);
       }
     });
@@ -1030,11 +1399,12 @@
       return false;
     }
     if (msg.type === "CONTENT_SET_LIVE_WATCH") {
-      setLiveWatchMode(msg.enabled);
+      setLiveWatchMode(msg.enabled, msg.lang);
       sendResponse({ ok: true });
       return false;
     }
     if (msg.type === "CONTENT_EXTRACT_SNAPSHOT") {
+      if (msg.lang) activeLang = msg.lang === "en" ? "en" : "zh";
       try {
         const snapshot = extractPageSnapshot(msg.maxElements || 115);
         sendResponse({ ok: true, snapshot });
@@ -1044,7 +1414,7 @@
       return false;
     }
     if (msg.type === "CONTENT_EXECUTE_ACTION") {
-      executeAction(msg.action, msg.safeMode !== false)
+      executeAction(msg.action, msg.safeMode !== false, msg.lang)
         .then((res) => sendResponse(res))
         .catch((err) => sendResponse({ executed: false, error: err && err.message ? err.message : String(err) }));
       return true;

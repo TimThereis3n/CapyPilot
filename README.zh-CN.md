@@ -16,6 +16,12 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 
 ![CapyPilot 界面三态预览](docs/preview.png)
 
+## 演示视频（实时语音 + 自动看屏 · 中英双语字幕）
+
+[![观看 CapyPilot 演示视频](docs/demo_cover.png)](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4)
+
+> 点击封面观看/下载双语字幕演示视频（[`CapyPilot-V1.1-demo.mp4`](https://github.com/TimThereis3n/CapyPilot/releases/download/V1.1/CapyPilot-V1.1-demo.mp4) · 仓库内也已附带 [`docs/demo.mp4`](docs/demo.mp4)）。
+
 ---
 
 ## 为什么做 CapyPilot？
@@ -27,13 +33,14 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 * **双向实时语音流 + 事件驱动「持续看屏」（Gemini Live API）**
   * 通过 WebSocket（`BidiGenerateContent`）直连 **`gemini-live-1`**，16 kHz PCM 麦克风持续推流 + 24 kHz 真人语音无缝流式回放 + 实时滚动字幕。
   * **事件驱动自动看屏**：页面静止时 0 流量；切标签页、网址跳转、页面滚动或大幅界面更新时自动节流、去重并静默推送一帧画面，通话条里随时一键开关。
+  * **电脑桌面音频监听（可选）**：在 **设置 → 高级** 开启后，可在实时语音通话中同时监听电脑/视频/会议声音，并内置助手说话自动防回声静音，不会自己打断自己。
   * **原生随时打断 & 一键试听**：说话或执行期间随时插话瞬间清空播报队列，支持一键试听预置人声（`Fola` / `Kore` / `Aoede` / `Leda` / `Zephyr` / `Puck` / `Fenrir`）。
-* **混合感知、`iframe` 穿透与视觉坐标点击兜底（`click_xy`）**
-  * **默认 0 截图极速路径**：直接提取可交互 DOM（支持穿透 Shadow DOM、**同源与跨域 `<iframe>` 多帧汇总**、`<select>` 下拉框选项、`[NEW]` 新增标记与正文摘要）。
-  * **视觉坐标点击兜底（`click_xy`）**：面对 Canvas、复杂图标或自定义播放器等 DOM 列表里找不到的元素，直接按 `0~1000` 视口归一化坐标穿透点击，并保留安全模式二次确认。
-  * **事件驱动稳态检测 & 多步批执行**：基于 `MutationObserver` 判断页面稳定并自动跟随新开标签页，单轮连跑最多 3 个动作，偏离预期自动纠错。
-* **内置中 / 英文界面一键切换**
-  * 默认自动跟随浏览器语言，并支持在 **设置 → 常用** 中实时切换 **简体中文 / English**，界面文案、快捷预设、语音试听与实时语音人设同步生效。
+* **混合感知、`iframe` 穿透、纯图标按钮识别与 `click_xy` 精准定位**
+  * **默认 0 截图极速路径**：直接提取可交互 DOM（支持穿透 Shadow DOM、**同源与跨域 `<iframe>` 多帧汇总**、`<select>` 下拉框选项、`[onclick]` / `input[type=button]`、**右侧折叠箭头 `⌄` / 汉堡菜单 `☰` / 关闭图标 `×` 等无文字纯图标上下文识别**、`[NEW]` 新增标记与正文摘要）。
+  * **统一 `0~1000` 坐标系 `click_xy` 兜底**：DOM 快照与视觉坐标点击全面统一到不受侧边栏宽度与 DPI 缩放影响的 `0~1000` 视口归一化坐标系，支持图标直点与操作后浮层自动淡出。
+  * **事件驱动稳态检测 & 多步批执行**：基于 `MutationObserver`（含新建/加载中 `<iframe>` 等待）判断页面稳定并自动跟随新开标签页，单轮连跑最多 3 个动作，偏离预期自动纠错。
+* **全链路中 / 英文语言一致性**
+  * 默认自动跟随浏览器语言，并支持在 **设置 → 常用** 中实时切换 **简体中文 / English**，界面文案、网页高亮浮层、实时语音工具轨迹、文字模式指令、语音试听与语音识别全链路同步切换。
 * **站点路径记忆、快捷任务与本地隐私安全**
   * 按域名在本地 `chrome.storage.local` 沉淀成功路径，支持自定义一键快捷任务（配起始网址可跳过首轮推理直接跳转）。
   * 内置 **安全模式**：遇到删除、取消收藏、支付、退出登录等敏感操作自动暂停确认。免费 **Google Gemini API Key** 即可起步（自带 503 拥堵回退 `gemini-helium`），文字模式同时支持 **OpenAI 兼容接口**。
@@ -42,8 +49,8 @@ Gemini Live 双向实时语音流 · 混合 DOM + 按需视觉感知 · 站点�
 
 ## 快速开始（1 分钟上手）
 
-### 1. 下载代码
-前往 [Releases 页面](https://github.com/TimThereis3n/CapyPilot/releases) 下载 `Source code (zip)` 并解压，或直接克隆：
+### 1. 下载插件包
+前往 [Releases 页面](https://github.com/TimThereis3n/CapyPilot/releases) 下载 `CapyPilot-V1.1.zip` 并解压，或直接克隆：
 
 ```bash
 git clone https://github.com/TimThereis3n/CapyPilot.git
@@ -69,8 +76,8 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 CapyPilot/
 ├── manifest.json          # Manifest V3 配置（Chrome / Edge 通用）
 ├── background.js          # Service Worker：侧边栏、跨 iframe 聚合路由、页面变化监听与按需截屏
-├── content.js             # DOM + Shadow DOM + iframe 感知、click_xy 坐标点击兜底与稳态检测
-├── live-session.js        # Gemini Live (gemini-live-1) 双向语音流、自动看屏去重与人声试听
+├── content.js             # DOM + Shadow DOM + iframe + 纯图标感知、0~1000 坐标点击与自动淡出浮层
+├── live-session.js        # Gemini Live (gemini-live-1) 双向语音流、桌面音频混音、自动看屏与试听
 ├── agent-engine.js        # 文字模式调度引擎：多步批执行、预期校验、自动视觉纠错与中途打断
 ├── llm-client.js          # Gemini Interactions API（v1，默认 gemini-helium + 503 兜底）& OpenAI 兼容适配
 ├── site-memory.js         # 按域名站点路径记忆 & 自定义快捷任务存储
@@ -81,7 +88,7 @@ CapyPilot/
 ├── mic-permission.html/js # 中英双语麦克风一次性授权引导页
 ├── assets/                # 卡皮巴拉吉祥物素材
 ├── icons/                 # 16 / 48 / 128px 扩展图标
-└── docs/preview.png       # 界面三态预览图
+└── docs/                  # 界面预览图、视频封面与双语字幕演示视频（demo.mp4）
 ```
 
 ---

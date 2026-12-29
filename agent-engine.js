@@ -8,14 +8,15 @@
 
 import { requestNextPlan } from "./llm-client.js";
 
-export function formatSnapshotForPrompt(snapshot) {
-  if (!snapshot) return "（无法获取页面状态）";
+export function formatSnapshotForPrompt(snapshot, lang = "zh") {
+  const isEn = lang === "en";
+  if (!snapshot) return isEn ? "(Unable to read page state)" : "（无法获取页面状态）";
   const lines = [];
-  lines.push(`当前网址: ${snapshot.url || "未知"}`);
-  lines.push(`页面标题: ${snapshot.title || "无标题"}`);
+  lines.push(isEn ? `Current URL: ${snapshot.url || "unknown"}` : `当前网址: ${snapshot.url || "未知"}`);
+  lines.push(isEn ? `Page Title: ${snapshot.title || "Untitled"}` : `页面标题: ${snapshot.title || "无标题"}`);
 
   if (snapshot.nonScriptable) {
-    lines.push(`说明: ${snapshot.textPreview}`);
+    lines.push(isEn ? `Note: ${snapshot.textPreview}` : `说明: ${snapshot.textPreview}`);
     return lines.join("\n");
   }
 
@@ -25,28 +26,38 @@ export function formatSnapshotForPrompt(snapshot) {
           (snapshot.scrollY / Math.max(1, snapshot.scrollHeight - snapshot.viewportHeight)) * 100
         )
       : 0;
-  lines.push(`滚动进度: ${scrollPct}% (scrollY=${snapshot.scrollY}, 视口高=${snapshot.viewportHeight})`);
+  lines.push(
+    isEn
+      ? `Scroll progress: ${scrollPct}% (scrollY=${snapshot.scrollY}, viewportHeight=${snapshot.viewportHeight})`
+      : `滚动进度: ${scrollPct}% (scrollY=${snapshot.scrollY}, 视口高=${snapshot.viewportHeight})`
+  );
 
   if (snapshot.headings && snapshot.headings.length > 0) {
-    lines.push(`页面主标题: ${snapshot.headings.join(" / ")}`);
+    lines.push(isEn ? `Headings: ${snapshot.headings.join(" / ")}` : `页面主标题: ${snapshot.headings.join(" / ")}`);
   }
 
   if (snapshot.videoInfo) {
     lines.push(
-      `视频状态: 检测到 ${snapshot.videoInfo.count} 个视频，${
-        snapshot.videoInfo.playing ? `正在播放 (${snapshot.videoInfo.currentTime}s)` : "未在播放或已暂停"
-      }`
+      isEn
+        ? `Video status: ${snapshot.videoInfo.count} video(s) detected, ${
+            snapshot.videoInfo.playing ? `playing (${snapshot.videoInfo.currentTime}s)` : "paused or idle"
+          }`
+        : `视频状态: 检测到 ${snapshot.videoInfo.count} 个视频，${
+            snapshot.videoInfo.playing ? `正在播放 (${snapshot.videoInfo.currentTime}s)` : "未在播放或已暂停"
+          }`
     );
   }
 
   if (snapshot.pageDigest) {
-    lines.push(`页面可见正文摘要: ${snapshot.pageDigest}`);
+    lines.push(isEn ? `Visible page digest: ${snapshot.pageDigest}` : `页面可见正文摘要: ${snapshot.pageDigest}`);
   }
 
   const els = snapshot.elements || [];
   const newEls = els.filter((e) => e.isNew);
   lines.push(
-    `当前视口可交互元素 (${els.length} 个${newEls.length > 0 ? `，其中 ${newEls.length} 个为刚新出现的 [NEW]` : ""}):`
+    isEn
+      ? `Interactive elements in viewport (${els.length}${newEls.length > 0 ? `, including ${newEls.length} newly appeared [NEW]` : ""}, @x,y normalized 0-1000):`
+      : `当前视口可交互元素 (${els.length} 个${newEls.length > 0 ? `，其中 ${newEls.length} 个为刚新出现的 [NEW]` : ""}，@x,y 为 0~1000 归一化坐标):`
   );
 
   for (const el of els) {
@@ -71,61 +82,87 @@ export function buildTurnPrompt({
   snapshot,
   siteHints = [],
   forcedVisionReason = "",
-  hasAudioAttachment = false
+  hasAudioAttachment = false,
+  lang = "zh"
 }) {
+  const isEn = lang === "en";
   const sections = [];
-  sections.push(`【用户目标】\n${goal || "请根据附带的用户语音音频理解并执行用户的最新指令"}`);
+  sections.push(
+    isEn
+      ? `[User Goal]\n${goal || "Listen to the attached user voice audio and carry out the latest command"}`
+      : `【用户目标】\n${goal || "请根据附带的用户语音音频理解并执行用户的最新指令"}`
+  );
 
   if (hasAudioAttachment) {
     sections.push(
-      `【重要：附带原生用户语音】\n本次请求附带了用户刚刚说的一段语音，请优先听清语音中的指令（可能是全新目标，也可能是中途打断改道或喊停），在 heard_voice 中转写后立即执行。`
+      isEn
+        ? `[Important: Native User Voice Attached]\nUser voice audio is attached to this turn. Listen carefully (it may be a new goal, a mid-flight redirect, or a stop command), transcribe it in heard_voice, and act on it immediately.`
+        : `【重要：附带原生用户语音】\n本次请求附带了用户刚刚说的一段语音，请优先听清语音中的指令（可能是全新目标，也可能是中途打断改道或喊停），在 heard_voice 中转写后立即执行。`
     );
   }
 
   if (steeringNotes.length > 0) {
     sections.push(
-      `【用户中途补充/打断指令（最高优先级，必须立即服从）】\n` +
+      (isEn
+        ? `[Mid-Flight User Steering / Interrupts (Highest Priority)]\n`
+        : `【用户中途补充/打断指令（最高优先级，必须立即服从）】\n`) +
         steeringNotes.map((n, i) => `${i + 1}. ${n}`).join("\n")
     );
   }
 
   if (siteHints.length > 0) {
     sections.push(
-      `【该网站历史成功经验（可优先复用以减少试错）】\n` +
-        siteHints.map((h, i) => `${i + 1}. 目标「${h.goal}」→ 路径：${h.path}`).join("\n")
+      (isEn
+        ? `[Learned Site Hints (Reuse to reduce trial and error)]\n`
+        : `【该网站历史成功经验（可优先复用以减少试错）】\n`) +
+        siteHints
+          .map((h, i) => (isEn ? `${i + 1}. Goal "${h.goal}" -> Path: ${h.path}` : `${i + 1}. 目标「${h.goal}」→ 路径：${h.path}`))
+          .join("\n")
     );
   }
 
   if (history.length > 0) {
     const recent = history.slice(-8);
     sections.push(
-      `【最近执行历史与实时反馈】\n` + recent.map((h, i) => `${i + 1}. ${h}`).join("\n")
+      (isEn ? `[Recent Execution History & Feedback]\n` : `【最近执行历史与实时反馈】\n`) +
+        recent.map((h, i) => `${i + 1}. ${h}`).join("\n")
     );
   }
 
   if (forcedVisionReason) {
-    sections.push(`【视觉兜底已触发】原因: ${forcedVisionReason}。本次请求已附带当前视口截图，请结合画面与元素列表做精准决策。`);
+    sections.push(
+      isEn
+        ? `[Visual Fallback Active] Reason: ${forcedVisionReason}. A current viewport screenshot is attached; combine the image with the element list to decide accurately.`
+        : `【视觉兜底已触发】原因: ${forcedVisionReason}。本次请求已附带当前视口截图，请结合画面与元素列表做精准决策。`
+    );
   }
 
-  sections.push(`【当前页面快照】\n${formatSnapshotForPrompt(snapshot)}`);
+  sections.push(`${isEn ? "[Current Page Snapshot]" : "【当前页面快照】"}\n${formatSnapshotForPrompt(snapshot, lang)}`);
   return sections.join("\n\n");
 }
 
-export function evaluateExpectation(action, result) {
+export function evaluateExpectation(action, result, lang = "zh") {
+  const isEn = lang === "en";
   if (!result || !result.executed) {
-    return { met: false, reason: (result && result.error) || "动作未执行成功" };
+    return { met: false, reason: (result && result.error) || (isEn ? "Action did not execute" : "动作未执行成功") };
   }
   const expect = action.expect || "any";
   if (expect === "url_change" && !result.urlChanged) {
     if (result.domChanged && (result.addedElements || 0) >= 3) {
-      return { met: true, reason: "网址未变但页面展开了新内容" };
+      return { met: true, reason: isEn ? "URL unchanged, but new content appeared" : "网址未变但页面展开了新内容" };
     }
-    return { met: false, reason: "预期页面跳转，但网址和主要界面均未发生变化" };
+    return {
+      met: false,
+      reason: isEn ? "Expected navigation, but neither URL nor main UI changed" : "预期页面跳转，但网址和主要界面均未发生变化"
+    };
   }
   if (expect === "dom_change" && !result.domChanged && !result.urlChanged) {
-    return { met: false, reason: "预期界面变化，但操作后未检测到明显 DOM 更新" };
+    return {
+      met: false,
+      reason: isEn ? "Expected UI update, but no noticeable DOM change was detected" : "预期界面变化，但操作后未检测到明显 DOM 更新"
+    };
   }
-  return { met: true, reason: "符合预期" };
+  return { met: true, reason: isEn ? "As expected" : "符合预期" };
 }
 
 export class CapyPilotAgentEngine {
@@ -142,6 +179,7 @@ export class CapyPilotAgentEngine {
     this.pendingConfirmation = null;
     this.voicePausePromise = null;
     this.voicePauseResolver = null;
+    this.lang = "zh";
 
     this.metrics = {
       modelCalls: 0,
@@ -168,9 +206,10 @@ export class CapyPilotAgentEngine {
     if (this.abortController) {
       this.abortController.abort("VOICE_BARGE_IN");
     }
+    const isEn = this.lang === "en";
     this.emit("status", {
       state: "listening",
-      message: "👂 检测到你开口说话，已暂停操作正在听取…"
+      message: isEn ? "Heard your voice — paused and listening…" : "👂 检测到你开口说话，已暂停操作正在听取…"
     });
   }
 
@@ -189,9 +228,14 @@ export class CapyPilotAgentEngine {
       this.resumeFromVoicePause();
       return;
     }
+    const isEn = this.lang === "en";
     this.steeringQueue.push({ text, audio });
     this.emit("steer_received", {
-      text: text || `🎙 语音打断指令（${audio?.durationMs ? `${(audio.durationMs / 1000).toFixed(1)}s` : "原生音频"}）`
+      text:
+        text ||
+        (isEn
+          ? `Voice interrupt (${audio?.durationMs ? `${(audio.durationMs / 1000).toFixed(1)}s` : "native audio"})`
+          : `🎙 语音打断指令（${audio?.durationMs ? `${(audio.durationMs / 1000).toFixed(1)}s` : "原生音频"}）`)
     });
     if (this.abortController) {
       this.abortController.abort("STEER_INTERRUPT");
@@ -216,7 +260,10 @@ export class CapyPilotAgentEngine {
       resolve(false);
     }
     this.bridge.clearOverlay?.().catch?.(() => {});
-    this.emit("status", { state: "stopped", message: "已停止执行" });
+    this.emit("status", {
+      state: "stopped",
+      message: this.lang === "en" ? "Execution stopped" : "已停止执行"
+    });
   }
 
   resolveConfirmation(approved) {
@@ -247,6 +294,8 @@ export class CapyPilotAgentEngine {
     this.steeringQueue = [];
     this.voicePausePromise = null;
     this.voicePauseResolver = null;
+    this.lang = (config && config.resolvedLang) || "zh";
+    const isEn = this.lang === "en";
     this.metrics = {
       modelCalls: 0,
       actionsExecuted: 0,
@@ -271,7 +320,7 @@ export class CapyPilotAgentEngine {
     let requestVisionNext = false;
     let visionReason = "";
 
-    this.emit("status", { state: "running", message: "正在准备执行…" });
+    this.emit("status", { state: "running", message: isEn ? "Preparing task…" : "正在准备执行…" });
 
     try {
       // Zero-turn Fast Launch: jump straight to Quick Task startUrl without spending a model call!
@@ -286,8 +335,10 @@ export class CapyPilotAgentEngine {
         if (!sameOrigin) {
           this.emit("log", {
             level: "",
-            title: "⚡ 快捷任务零轮直达",
-            detail: `直接打开起始网址 ${startUrl}（省去 1 次模型推理）`
+            title: isEn ? "Zero-Turn Fast Launch" : "⚡ 快捷任务零轮直达",
+            detail: isEn
+              ? `Opening ${startUrl} directly (saved 1 model call)`
+              : `直接打开起始网址 ${startUrl}（省去 1 次模型推理）`
           });
           const navRes = await this.bridge.navigate(startUrl);
           if (navRes && navRes.ok) {
@@ -315,7 +366,9 @@ export class CapyPilotAgentEngine {
 
         const snapRes = await this.bridge.getSnapshot(currentTabId);
         if (!snapRes || !snapRes.ok) {
-          throw new Error((snapRes && snapRes.error) || "无法读取当前网页内容");
+          throw new Error(
+            (snapRes && snapRes.error) || (isEn ? "Unable to read the active page" : "无法读取当前网页内容")
+          );
         }
         const snapshot = snapRes.snapshot;
         currentTabId = snapRes.tabId || currentTabId;
@@ -332,8 +385,8 @@ export class CapyPilotAgentEngine {
             this.metrics.memoryHits = siteHints.length;
             this.emit("log", {
               level: "",
-              title: `🧠 命中站点记忆（${siteHints.length} 条）`,
-              detail: siteHints.map((h) => `• ${h.goal}：${h.path}`).join("\n")
+              title: isEn ? `Site Memory Hit (${siteHints.length})` : `🧠 命中站点记忆（${siteHints.length} 条）`,
+              detail: siteHints.map((h) => `• ${h.goal}: ${h.path}`).join("\n")
             });
           }
         }
@@ -349,7 +402,13 @@ export class CapyPilotAgentEngine {
         if (shouldUseVision && !snapshot.nonScriptable) {
           if (!visionReason) {
             visionReason =
-              visionMode === "always" ? "用户开启了每步截图" : "当前页面可交互 DOM 元素极少";
+              visionMode === "always"
+                ? isEn
+                  ? "Screenshot every step enabled"
+                  : "用户开启了每步截图"
+                : isEn
+                  ? "Very few interactive DOM elements on page"
+                  : "当前页面可交互 DOM 元素极少";
           }
           const shotRes = await this.bridge.captureScreenshot();
           if (shotRes && shotRes.ok) {
@@ -369,7 +428,8 @@ export class CapyPilotAgentEngine {
           snapshot,
           siteHints,
           forcedVisionReason: screenshot ? visionReason : "",
-          hasAudioAttachment: Boolean(audioForTurn)
+          hasAudioAttachment: Boolean(audioForTurn),
+          lang: this.lang
         });
         requestVisionNext = false;
         visionReason = "";
@@ -380,7 +440,9 @@ export class CapyPilotAgentEngine {
         try {
           this.emit("status", {
             state: "thinking",
-            message: `第 ${turn} 轮决策中${audioForTurn ? "（原生听音）" : ""}${screenshot ? "（含画面）" : "（极速模式）"}…`
+            message: isEn
+              ? `Turn ${turn} planning${audioForTurn ? " (audio)" : ""}${screenshot ? " (with vision)" : " (fast mode)"}…`
+              : `第 ${turn} 轮决策中${audioForTurn ? "（原生听音）" : ""}${screenshot ? "（含画面）" : "（极速模式）"}…`
           });
           planResult = await this.planFn(
             config,
@@ -398,8 +460,10 @@ export class CapyPilotAgentEngine {
           if (this.steeringQueue.length > 0) {
             this.emit("log", {
               level: "steer",
-              title: "已打断当前思考",
-              detail: "收到你的新指令，立刻按最新要求重新规划…"
+              title: isEn ? "Interrupted current planning" : "已打断当前思考",
+              detail: isEn
+                ? "New instruction received — replanning immediately…"
+                : "收到你的新指令，立刻按最新要求重新规划…"
             });
             continue;
           }
@@ -447,7 +511,7 @@ export class CapyPilotAgentEngine {
           }
           this.emit("status", {
             state: "done",
-            message: plan.message || "任务已完成！"
+            message: plan.message || (isEn ? "Task completed!" : "任务已完成！")
           });
           return;
         }
@@ -455,17 +519,27 @@ export class CapyPilotAgentEngine {
         if (plan.status === "ask_user") {
           this.emit("status", {
             state: "waiting_user",
-            message: plan.message || "需要你的协助或进一步指令（直接说或输入即可继续）"
+            message:
+              plan.message ||
+              (isEn
+                ? "Need your input or confirmation (speak or type to continue)"
+                : "需要你的协助或进一步指令（直接说或输入即可继续）")
           });
           return;
         }
 
         if (plan.status === "need_vision") {
           if (visionMode === "off") {
-            history.push("模型请求视觉截图，但当前关闭了截图模式，请仅依赖页面元素和滚动寻找入口。");
+            history.push(
+              isEn
+                ? "Model requested a screenshot, but Vision mode is disabled. Rely on DOM elements and scrolling."
+                : "模型请求视觉截图，但当前关闭了截图模式，请仅依赖页面元素和滚动寻找入口。"
+            );
           } else {
             requestVisionNext = true;
-            visionReason = plan.message || "模型主动请求视觉画面确认图标/布局";
+            visionReason =
+              plan.message ||
+              (isEn ? "Model requested a screenshot to verify icons/layout" : "模型主动请求视觉画面确认图标/布局");
             this.metrics.corrections += 1;
           }
           continue;
@@ -475,7 +549,9 @@ export class CapyPilotAgentEngine {
         if (actions.length === 0) {
           this.emit("status", {
             state: "waiting_user",
-            message: plan.message || "没有可执行动作，请补充说明你想点什么。"
+            message:
+              plan.message ||
+              (isEn ? "No actionable step found. Please clarify what you'd like to do." : "没有可执行动作，请补充说明你想点什么。")
           });
           return;
         }
@@ -490,8 +566,10 @@ export class CapyPilotAgentEngine {
           if (this.steeringQueue.length > 0) {
             this.emit("log", {
               level: "steer",
-              title: "中途打断队列",
-              detail: `已跳过剩余 ${actions.length - i} 个预定动作，按你的新指令重新观察页面`
+              title: isEn ? "Queue interrupted" : "中途打断队列",
+              detail: isEn
+                ? `Skipped ${actions.length - i} queued action(s) to re-read page for your new instruction`
+                : `已跳过剩余 ${actions.length - i} 个预定动作，按你的新指令重新观察页面`
             });
             break;
           }
@@ -510,12 +588,12 @@ export class CapyPilotAgentEngine {
                 urlChanged: true,
                 domChanged: true,
                 newUrl: action.value,
-                summary: `已打开网址 ${action.value}`
+                summary: isEn ? `Opened ${action.value}` : `已打开网址 ${action.value}`
               };
             } else {
               execResult = {
                 executed: false,
-                error: (navRes && navRes.error) || "打开网址失败"
+                error: (navRes && navRes.error) || (isEn ? "Failed to open URL" : "打开网址失败")
               };
             }
           } else {
@@ -523,23 +601,29 @@ export class CapyPilotAgentEngine {
             if (!bgRes || !bgRes.ok) {
               execResult = {
                 executed: false,
-                error: (bgRes && bgRes.error) || "执行页面动作失败"
+                error: (bgRes && bgRes.error) || (isEn ? "Page action failed" : "执行页面动作失败")
               };
             } else {
               execResult = bgRes.result;
               if (execResult && execResult.requiresConfirmation) {
                 this.emit("status", {
                   state: "confirm",
-                  message: `等待确认：是否点击「${execResult.targetLabel}」？`
+                  message: isEn
+                    ? `Confirmation required: click "${execResult.targetLabel}"?`
+                    : `等待确认：是否点击「${execResult.targetLabel}」？`
                 });
                 const approved = await this.waitForUserConfirmation(action, execResult.targetLabel);
                 if (this.stopRequested) break;
                 if (!approved) {
-                  history.push(`用户拒绝点击敏感按钮「${execResult.targetLabel}」，请换其他方式或询问用户。`);
+                  history.push(
+                    isEn
+                      ? `User declined sensitive action "${execResult.targetLabel}". Try another approach or ask the user.`
+                      : `用户拒绝点击敏感按钮「${execResult.targetLabel}」，请换其他方式或询问用户。`
+                  );
                   this.emit("log", {
                     level: "warn",
-                    title: "已取消敏感操作",
-                    detail: `跳过点击「${execResult.targetLabel}」`
+                    title: isEn ? "Sensitive action cancelled" : "已取消敏感操作",
+                    detail: isEn ? `Skipped clicking "${execResult.targetLabel}"` : `跳过点击「${execResult.targetLabel}」`
                   });
                   break;
                 }
@@ -548,7 +632,10 @@ export class CapyPilotAgentEngine {
                   { ...action, confirmed: true },
                   safeMode
                 );
-                execResult = (retryRes && retryRes.result) || { executed: false, error: "确认后执行失败" };
+                execResult = (retryRes && retryRes.result) || {
+                  executed: false,
+                  error: isEn ? "Execution failed after confirmation" : "确认后执行失败"
+                };
               }
               if (execResult && execResult.newTabId) {
                 currentTabId = execResult.newTabId;
@@ -568,7 +655,7 @@ export class CapyPilotAgentEngine {
             });
           }
 
-          const check = evaluateExpectation(action, execResult);
+          const check = evaluateExpectation(action, execResult, this.lang);
           this.emit("action_done", {
             action,
             result: execResult,
@@ -577,16 +664,22 @@ export class CapyPilotAgentEngine {
           });
 
           history.push(
-            `${action.type}(${action.element_id ?? action.value ?? ""}) 「${action.reason}」 => ${
-              execResult.summary || execResult.error || "完成"
-            } [${check.met ? "符合预期" : `触发纠错: ${check.reason}`}]`
+            isEn
+              ? `${action.type}(${action.element_id ?? action.value ?? ""}) "${action.reason}" => ${
+                  execResult.summary || execResult.error || "done"
+                } [${check.met ? "as expected" : `correction needed: ${check.reason}`}]`
+              : `${action.type}(${action.element_id ?? action.value ?? ""}) 「${action.reason}」 => ${
+                  execResult.summary || execResult.error || "完成"
+                } [${check.met ? "符合预期" : `触发纠错: ${check.reason}`}]`
           );
 
           if (!check.met) {
             this.metrics.corrections += 1;
             if (visionMode === "auto") {
               requestVisionNext = true;
-              visionReason = `上一步「${action.reason}」未达成预期（${check.reason}），自动切入视觉兜底纠错`;
+              visionReason = isEn
+                ? `Previous step "${action.reason}" missed expectation (${check.reason}); switching to visual fallback`
+                : `上一步「${action.reason}」未达成预期（${check.reason}），自动切入视觉兜底纠错`;
             }
             break;
           }
@@ -600,7 +693,9 @@ export class CapyPilotAgentEngine {
       if (!this.stopRequested) {
         this.emit("status", {
           state: "waiting_user",
-          message: `已执行 ${maxTurns} 轮仍未完全结束，你可以查看页面并补充指令继续。`
+          message: isEn
+            ? `Reached ${maxTurns} turns without finishing. Check the page and send a follow-up instruction to continue.`
+            : `已执行 ${maxTurns} 轮仍未完全结束，你可以查看页面并补充指令继续。`
         });
       }
     } catch (err) {
