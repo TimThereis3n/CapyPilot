@@ -1129,8 +1129,29 @@
     let playStopBtn = null;
     let playStopSvg = null;
     let drawerEl = null;
-    let drawerInput = null;
-    let drawerSendBtn = null;
+    let drawerFrame = null;
+    let drawerFrameReady = false;
+    let drawerFrameLangSent = null;
+    const extensionOrigin = (() => {
+      try {
+        return new URL(chrome.runtime.getURL("")).origin;
+      } catch (_) {
+        return "";
+      }
+    })();
+    function postToDrawerFrame(payload) {
+      if (!drawerFrame || !drawerFrame.contentWindow) return;
+      try {
+        drawerFrame.contentWindow.postMessage(payload, extensionOrigin || "*");
+      } catch (_) {}
+    }
+    function syncDrawerFrameConfig(force = false) {
+      if (!drawerFrameReady) return;
+      const isEn = lastState.lang === "en";
+      if (!force && drawerFrameLangSent === isEn) return;
+      drawerFrameLangSent = isEn;
+      postToDrawerFrame({ type: "CAPYPILOT_DRAWER_CONFIG", isEn });
+    }
     let dockEdgeBtn = null;
     let closeIslandBtn = null;
     let edgeDockEl = null;
@@ -1400,34 +1421,14 @@
           .island-wrap.flip-up .drawer.closing {
             animation: capyPopUpOut 210ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
           }
-          .input-row {
-            display: flex;
-            align-items: center;
-            gap: 6px;
+          .drawer-input-frame {
+            display: block;
+            width: 100%;
+            height: 36px;
+            border: none;
+            background: transparent;
+            color-scheme: light;
           }
-          .drawer-input {
-            flex: 1;
-            min-width: 0;
-            border: 2px solid #2B1D14;
-            border-radius: 11px;
-            background: rgba(255, 255, 255, 0.92);
-            color: #2B1D14;
-            font-size: 12px;
-            padding: 6px 9px;
-            outline: none;
-          }
-          .drawer-send {
-            border: 2px solid #2B1D14;
-            border-radius: 11px;
-            background: #C68B59;
-            color: #FFFFFF;
-            font-size: 12px;
-            font-weight: 800;
-            padding: 6px 11px;
-            cursor: pointer;
-            white-space: nowrap;
-          }
-          .drawer-send:hover { filter: brightness(1.06); }
           .drawer-footer {
             display: flex;
             align-items: center;
@@ -1747,10 +1748,11 @@
           </div>
 
           <div class="drawer hidden" id="drawer">
-            <div class="input-row">
-              <input id="drawerInput" class="drawer-input" type="text" placeholder="输入指令…" />
-              <button id="drawerSend" type="button" class="drawer-send">发送</button>
-            </div>
+            <iframe
+              id="drawerFrame"
+              class="drawer-input-frame"
+              title="CapyPilot Input"
+            ></iframe>
             <div class="drawer-footer">
               <button id="settingsBtn" type="button" class="drawer-icon-btn" aria-label="Settings" title="设置">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1821,8 +1823,12 @@
       playStopBtn = shadow.getElementById("playStopBtn");
       playStopSvg = shadow.getElementById("playStopSvg");
       drawerEl = shadow.getElementById("drawer");
-      drawerInput = shadow.getElementById("drawerInput");
-      drawerSendBtn = shadow.getElementById("drawerSend");
+      drawerFrame = shadow.getElementById("drawerFrame");
+      drawerFrameReady = false;
+      drawerFrameLangSent = null;
+      if (drawerFrame) {
+        drawerFrame.src = chrome.runtime.getURL("drawer-input.html");
+      }
       dockEdgeBtn = shadow.getElementById("dockEdgeBtn");
       closeIslandBtn = shadow.getElementById("closeIslandBtn");
       edgeDockEl = shadow.getElementById("edgeDock");
@@ -1906,10 +1912,9 @@
         }
       });
 
-      const sendDrawerText = async () => {
-        const text = (drawerInput.value || "").trim();
+      const sendDrawerText = async (rawText) => {
+        const text = String(rawText || "").trim();
         if (!text) return;
-        drawerInput.value = "";
         setDrawerOpen(false);
         const res = await chrome.runtime.sendMessage({ type: "BG_ISLAND_SEND_TEXT", text }).catch((err) => ({
           ok: false,
@@ -1928,16 +1933,6 @@
           });
         }
       };
-
-      drawerSendBtn.addEventListener("click", sendDrawerText);
-      drawerInput.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          sendDrawerText();
-        } else if (ev.key === "Escape") {
-          setDrawerOpen(false);
-        }
-      });
 
       wrapEl.addEventListener("mouseenter", () => {
         islandHovered = true;
@@ -2020,8 +2015,29 @@
 
       settingsBackdrop.addEventListener("click", closeSettingsDrawer);
       window.addEventListener("message", (ev) => {
-        if (ev && ev.data && ev.data.type === "CAPYPILOT_CLOSE_SETTINGS_DRAWER") {
+        if (!ev || !ev.data || typeof ev.data !== "object") return;
+        const type = ev.data.type;
+        if (type === "CAPYPILOT_CLOSE_SETTINGS_DRAWER") {
           closeSettingsDrawer();
+          return;
+        }
+        if (
+          !drawerFrame ||
+          ev.source !== drawerFrame.contentWindow ||
+          (extensionOrigin && ev.origin !== extensionOrigin)
+        ) {
+          return;
+        }
+        if (type === "CAPYPILOT_DRAWER_READY") {
+          drawerFrameReady = true;
+          syncDrawerFrameConfig(true);
+          if (drawerOpen) {
+            postToDrawerFrame({ type: "CAPYPILOT_DRAWER_FOCUS" });
+          }
+        } else if (type === "CAPYPILOT_DRAWER_SUBMIT") {
+          sendDrawerText(ev.data.text);
+        } else if (type === "CAPYPILOT_DRAWER_CLOSE") {
+          setDrawerOpen(false);
         }
       });
 
@@ -2070,10 +2086,13 @@
         drawerEl.classList.remove("closing", "hidden");
         // Re-trigger spring pop-in cleanly if reopened mid-close
         void drawerEl.offsetWidth;
-        if (drawerInput) {
-          setTimeout(() => drawerInput.focus(), 40);
+        if (drawerFrameReady) {
+          setTimeout(() => {
+            if (drawerOpen) postToDrawerFrame({ type: "CAPYPILOT_DRAWER_FOCUS" });
+          }, 40);
         }
       } else if (!drawerEl.classList.contains("hidden")) {
+        postToDrawerFrame({ type: "CAPYPILOT_DRAWER_BLUR" });
         drawerEl.classList.add("closing");
         const finishClose = () => {
           if (drawerCloseTimer) {
@@ -2524,8 +2543,7 @@
       playStopSvg.innerHTML = isRunning ? SVG_STOP_SQ : SVG_PLAY_TRI;
 
       // Bilingual drawer placeholders & tooltips
-      drawerInput.placeholder = isEn ? "Type a command…" : "输入指令…";
-      drawerSendBtn.textContent = isEn ? "Send" : "发送";
+      syncDrawerFrameConfig();
       if (dockEdgeBtn) dockEdgeBtn.title = isEn ? "Dock to edge" : "贴边收起";
       if (closeIslandBtn) closeIslandBtn.title = isEn ? "Hide Dynamic Island" : "关闭灵动岛";
       const settingsBtnEl = shadow.getElementById("settingsBtn");

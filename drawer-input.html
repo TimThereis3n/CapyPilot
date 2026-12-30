@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CapyPilot Input</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .input-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      height: 100%;
+      padding: 2px 0;
+    }
+    .drawer-input {
+      flex: 1;
+      min-width: 0;
+      height: 32px;
+      border: 2px solid #2B1D14;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.94);
+      color: #2B1D14;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.2;
+      padding: 0 9px;
+      outline: none;
+    }
+    .drawer-input:focus {
+      border-color: #8B5A2B;
+      background: #FFFFFF;
+    }
+    .drawer-input::placeholder {
+      color: rgba(43, 29, 20, 0.48);
+    }
+    .drawer-send {
+      flex-shrink: 0;
+      height: 32px;
+      border: 2px solid #2B1D14;
+      border-radius: 11px;
+      background: #C68B59;
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 800;
+      line-height: 1;
+      padding: 0 11px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: filter 120ms ease;
+    }
+    .drawer-send:hover {
+      filter: brightness(1.06);
+    }
+    .drawer-send:active {
+      transform: translateY(1px);
+    }
+  </style>
+</head>
+<body>
+  <div class="input-row">
+    <input
+      id="drawerInput"
+      class="drawer-input"
+      type="text"
+      autocomplete="off"
+      spellcheck="false"
+      placeholder="输入指令…"
+    />
+    <button id="drawerSend" type="button" class="drawer-send">发送</button>
+  </div>
+  <script src="drawer-input.js"></script>
+</body>
+</html>

@@ -38,7 +38,8 @@
     {
       "resources": [
         "assets/capybara.png",
-        "sidepanel.html"
+        "sidepanel.html",
+        "drawer-input.html"
       ],
       "matches": ["<all_urls>"]
     }
