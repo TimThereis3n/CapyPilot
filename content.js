@@ -39,9 +39,16 @@
     "summary"
   ].join(",");
 
+  function stripLoneSurrogates(str) {
+    if (typeof str.toWellFormed === "function") return str.toWellFormed();
+    return str.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+  }
+
   function cleanText(str, maxLen = 70) {
     if (!str) return "";
-    return String(str).replace(/\s+/g, " ").trim().slice(0, maxLen);
+    const normalized = stripLoneSurrogates(String(str)).replace(/\s+/g, " ").trim();
+    const chars = Array.from(normalized);
+    return chars.length > maxLen ? chars.slice(0, maxLen).join("") : normalized;
   }
 
   function getElWindow(el) {

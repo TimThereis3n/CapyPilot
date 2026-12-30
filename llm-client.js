@@ -190,6 +190,15 @@ Core rules:
 8. [Error Correction & Visual Fallback] If history shows the previous action did not produce the expected change, do not blindly repeat it. Try hover, scroll, an alternate control, or set status="need_vision" to inspect a screenshot. When a screenshot is attached and a target (Canvas, icon, player button) is missing from the DOM list, use click_xy with normalized viewport coordinates x, y (0-1000).
 9. [Valid IDs Only] For click/hover/type/select_option, only use real element_id numbers present in the current snapshot ([IFRAME] IDs work directly). Output valid JSON matching the schema only.`;
 
+function stripLoneSurrogates(str) {
+  if (typeof str.toWellFormed === "function") return str.toWellFormed();
+  return str.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+}
+
+function safeJsonStringify(value) {
+  return JSON.stringify(value, (_k, v) => (typeof v === "string" ? stripLoneSurrogates(v) : v));
+}
+
 export function getActionPlanSchema(lang = "zh") {
   return lang === "en" ? ACTION_PLAN_SCHEMA_EN : ACTION_PLAN_SCHEMA_ZH;
 }
@@ -277,7 +286,7 @@ async function callGeminiInteractionsOnce({ apiKey, model, promptText, screensho
       "Content-Type": "application/json",
       "x-goog-api-key": apiKey.trim()
     },
-    body: JSON.stringify(body),
+    body: safeJsonStringify(body),
     signal
   });
 
@@ -415,7 +424,7 @@ async function callOpenAICompatible({
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey.trim()}`
       },
-      body: JSON.stringify(payload),
+      body: safeJsonStringify(payload),
       signal
     });
     const data = await resp.json().catch(() => ({}));
