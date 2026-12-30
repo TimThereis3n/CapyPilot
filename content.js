@@ -702,6 +702,10 @@
     let enabled = true;
     let liveActive = false;
     let bubbleAnchored = false;
+    let dockedHidden = false;
+    let dockAnim = null;
+    let dockToken = 0;
+    let lastPreDockPos = null;
     let host = null;
     let shadow = null;
     let layer = null;
@@ -758,6 +762,7 @@
           }
           .ptr.visible { opacity: 1; }
           .ptr.standby { opacity: 0.82; }
+          .ptr.docking-anim { transition: none !important; }
           .ptr.pressing { transform: scale(0.84) rotate(-5deg); }
           .ptr.hovering { transform: scale(1.07); }
           .pill {
@@ -843,11 +848,30 @@
       }
     }
 
+    function cancelDockAnim() {
+      dockToken += 1;
+      if (dockAnim) {
+        try {
+          dockAnim.cancel();
+        } catch (_) {}
+        dockAnim = null;
+      }
+      if (pointerEl) pointerEl.classList.remove("docking-anim");
+    }
+
     function scheduleAutoFade(delayMs = 5500) {
       cancelHide();
+      if (dockedHidden && !bubbleAnchored) {
+        if (pointerEl) pointerEl.classList.remove("visible", "standby");
+        return;
+      }
       hideTimer = setTimeout(() => {
         if (!pointerEl) return;
         if (typingPill) typingPill.classList.remove("show");
+        if (dockedHidden && !bubbleAnchored) {
+          pointerEl.classList.remove("visible", "standby");
+          return;
+        }
         // Never hide cursor while a comic bubble is anchored to it
         if (bubbleAnchored) {
           pointerEl.classList.add("visible");
@@ -922,6 +946,8 @@
       if (!enabled || !IS_TOP_FRAME) return Promise.resolve(getNormalizedPos());
       if (!ensureMounted()) return Promise.resolve(getNormalizedPos());
 
+      dockedHidden = false;
+      cancelDockAnim();
       cancelHide();
       if (rafId) {
         cancelAnimationFrame(rafId);
@@ -998,6 +1024,7 @@
       const next = Boolean(active);
       liveActive = next;
       if (!enabled || !IS_TOP_FRAME) return;
+      if (dockedHidden && !bubbleAnchored) return;
       if (next) {
         if (!ensureMounted()) return;
         seedFromNormalized(startCursor);
@@ -1017,6 +1044,8 @@
       bubbleAnchored = Boolean(active);
       if (!enabled || !IS_TOP_FRAME) return;
       if (bubbleAnchored) {
+        dockedHidden = false;
+        cancelDockAnim();
         if (!ensureMounted()) return;
         seedFromNormalized(startCursor);
         cancelHide();
@@ -1024,6 +1053,184 @@
         pointerEl.classList.add("visible");
       } else {
         scheduleAutoFade(3500);
+      }
+    }
+
+    function absorbInto(targetPos, { durationMs = 360 } = {}) {
+      dockedHidden = true;
+      cancelHide();
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (typingPill) typingPill.classList.remove("show");
+      if (keycapEl) keycapEl.classList.remove("show");
+      cancelDockAnim();
+
+      if (!enabled || !IS_TOP_FRAME || !pointerEl || !pos.initialized) {
+        if (pointerEl) pointerEl.classList.remove("visible", "standby", "pressing", "hovering");
+        return;
+      }
+      const isShown =
+        pointerEl.classList.contains("visible") ||
+        pointerEl.classList.contains("standby") ||
+        parseFloat(getComputedStyle(pointerEl).opacity || "0") > 0.08;
+      if (!isShown) {
+        pointerEl.classList.remove("visible", "standby", "pressing", "hovering");
+        return;
+      }
+
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      const tx = Number.isFinite(targetPos?.x) ? targetPos.x : vw - 8;
+      const ty = Number.isFinite(targetPos?.y) ? targetPos.y : Math.round(vh * 0.3);
+
+      // Remember where the cursor was so releaseFrom dashes back out naturally
+      lastPreDockPos = {
+        x: Math.max(24, Math.min(vw - 48, pos.x)),
+        y: Math.max(24, Math.min(vh - 48, pos.y))
+      };
+
+      const dx = tx - pos.x;
+      const dy = ty - pos.y;
+      if (typeof pointerEl.animate !== "function") {
+        pointerEl.classList.remove("visible", "standby", "pressing", "hovering");
+        pos.x = tx;
+        pos.y = ty;
+        pointerEl.style.left = `${tx}px`;
+        pointerEl.style.top = `${ty}px`;
+        return;
+      }
+
+      const myToken = dockToken;
+      pointerEl.classList.add("docking-anim", "visible");
+      pointerEl.classList.remove("standby", "pressing", "hovering");
+      const anim = pointerEl.animate(
+        [
+          { transform: "translate(0px, 0px) scale(1) rotate(0deg)", opacity: 1 },
+          {
+            transform: `translate(${Math.round(dx * 0.58)}px, ${Math.round(dy * 0.5 - 14)}px) scale(0.76) rotate(22deg)`,
+            opacity: 0.94,
+            offset: 0.55
+          },
+          { transform: `translate(${Math.round(dx)}px, ${Math.round(dy)}px) scale(0.08) rotate(56deg)`, opacity: 0 }
+        ],
+        {
+          duration: durationMs,
+          easing: "cubic-bezier(0.32, 0, 0.67, 0)",
+          fill: "forwards"
+        }
+      );
+      dockAnim = anim;
+
+      const finish = () => {
+        if (myToken !== dockToken) return;
+        dockAnim = null;
+        if (pointerEl) {
+          pointerEl.classList.remove("visible", "standby", "docking-anim", "pressing", "hovering");
+          pos.x = tx;
+          pos.y = ty;
+          pointerEl.style.left = `${tx}px`;
+          pointerEl.style.top = `${ty}px`;
+        }
+        spawnClickRipple(tx, ty);
+        try {
+          anim.cancel();
+        } catch (_) {}
+      };
+      anim.onfinish = finish;
+      setTimeout(finish, durationMs + 60);
+    }
+
+    function releaseFrom(originPos, { targetPos = null, durationMs = 380 } = {}) {
+      dockedHidden = false;
+      cancelDockAnim();
+      cancelHide();
+      if (!enabled || !IS_TOP_FRAME) return;
+      if (!liveActive && !bubbleAnchored) return;
+      if (!ensureMounted()) return;
+
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      const ox = Number.isFinite(originPos?.x) ? originPos.x : Math.round(vw * 0.5);
+      const oy = Number.isFinite(originPos?.y) ? originPos.y : 34;
+
+      let tx;
+      let ty;
+      if (targetPos && Number.isFinite(targetPos.x) && Number.isFinite(targetPos.y)) {
+        tx = Math.max(24, Math.min(vw - 40, targetPos.x));
+        ty = Math.max(24, Math.min(vh - 40, targetPos.y));
+      } else if (lastPreDockPos) {
+        tx = Math.max(24, Math.min(vw - 40, lastPreDockPos.x));
+        ty = Math.max(24, Math.min(vh - 40, lastPreDockPos.y));
+      } else {
+        tx = Math.round(vw * 0.56);
+        ty = Math.round(vh * 0.24);
+      }
+      // Guarantee a clearly visible dash outward from the Capybara avatar
+      if (Math.hypot(tx - ox, ty - oy) < 48) {
+        tx = Math.max(24, Math.min(vw - 40, ox + 96));
+        ty = Math.max(24, Math.min(vh - 40, oy + 64));
+      }
+
+      pos.x = tx;
+      pos.y = ty;
+      pos.initialized = true;
+      pointerEl.style.left = `${tx}px`;
+      pointerEl.style.top = `${ty}px`;
+      pointerEl.classList.remove("standby", "pressing", "hovering");
+
+      spawnClickRipple(ox, oy);
+
+      if (typeof pointerEl.animate !== "function") {
+        pointerEl.classList.add("visible");
+        scheduleAutoFade(5500);
+        return;
+      }
+
+      const dx = ox - tx;
+      const dy = oy - ty;
+      const myToken = dockToken;
+      pointerEl.classList.add("docking-anim", "visible");
+      const anim = pointerEl.animate(
+        [
+          { transform: `translate(${Math.round(dx)}px, ${Math.round(dy)}px) scale(0.08) rotate(-32deg)`, opacity: 0 },
+          {
+            transform: `translate(${Math.round(dx * 0.32)}px, ${Math.round(dy * 0.26 - 18)}px) scale(1.08) rotate(8deg)`,
+            opacity: 1,
+            offset: 0.48
+          },
+          { transform: "translate(0px, 0px) scale(1) rotate(0deg)", opacity: 1 }
+        ],
+        {
+          duration: durationMs,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "forwards"
+        }
+      );
+      dockAnim = anim;
+
+      const finish = () => {
+        if (myToken !== dockToken) return;
+        dockAnim = null;
+        if (pointerEl) {
+          pointerEl.classList.remove("docking-anim");
+          pointerEl.classList.add("visible");
+        }
+        try {
+          anim.cancel();
+        } catch (_) {}
+        scheduleAutoFade(5500);
+      };
+      anim.onfinish = finish;
+      setTimeout(finish, durationMs + 60);
+    }
+
+    function setDockedHidden(val) {
+      dockedHidden = Boolean(val);
+      if (dockedHidden) {
+        cancelDockAnim();
+        hideImmediate({ keepDocked: true });
       }
     }
 
@@ -1060,6 +1267,7 @@
     function setEnabled(val) {
       enabled = val !== false;
       if (!enabled && host) {
+        cancelDockAnim();
         cancelHide();
         if (keycapTimer) {
           clearTimeout(keycapTimer);
@@ -1079,13 +1287,15 @@
       }
     }
 
-    function hideImmediate() {
+    function hideImmediate({ keepDocked = false } = {}) {
+      if (!keepDocked) dockedHidden = false;
+      cancelDockAnim();
       cancelHide();
       if (keycapTimer) {
         clearTimeout(keycapTimer);
         keycapTimer = null;
       }
-      if (pointerEl) pointerEl.classList.remove("visible", "standby");
+      if (pointerEl) pointerEl.classList.remove("visible", "standby", "docking-anim", "pressing", "hovering");
       if (typingPill) typingPill.classList.remove("show");
       if (keycapEl) keycapEl.classList.remove("show");
     }
@@ -1103,6 +1313,9 @@
       moveTo,
       setLiveActive,
       setBubbleAnchored,
+      absorbInto,
+      releaseFrom,
+      setDockedHidden,
       setTyping,
       showKeyCap,
       pulseAtCurrent,
@@ -2280,10 +2493,12 @@
         if (target) {
           wrapEl.classList.add("dock-hidden");
           edgeDockEl?.classList.remove("hidden");
+          CapyCursor.setDockedHidden(true);
         } else {
           wrapEl.classList.remove("dock-hidden", "dock-collapsing");
           edgeDockEl?.classList.add("hidden");
           edgeDockEl?.classList.remove("expanded");
+          CapyCursor.setDockedHidden(false);
         }
         syncEdgeDotState();
         return;
@@ -2294,6 +2509,7 @@
 
       if (target) {
         // Stage 1: collapse pill inward -> Stage 2: arc orb to right edge (30%) -> calm strip
+        // Simultaneously absorb the virtual cursor into the right-edge strip
         setDrawerOpen(false);
         const start = getAvatarCenter();
         const end = getEdgeDockCenter();
@@ -2303,8 +2519,10 @@
           wrapEl.classList.add("dock-hidden");
           edgeDockEl?.classList.remove("hidden", "expanded");
           edgeDockEl?.classList.add("calm");
+          CapyCursor.setDockedHidden(true);
           return;
         }
+        CapyCursor.absorbInto(end, { durationMs: 360 });
         wrapEl.classList.remove("dock-expanding");
         wrapEl.classList.add("dock-collapsing");
         edgeDockEl?.classList.add("hidden");
@@ -2331,7 +2549,7 @@
           }
         });
       } else {
-        // Restore: glide orb back to clamped saved pill position -> expand pill only (no drawer!)
+        // Restore: glide orb back to clamped saved pill position -> expand pill -> release cursor from avatar
         applyWidth();
         applyPosition();
         const start = getEdgeDockCenter();
@@ -2340,6 +2558,7 @@
         edgeDockEl?.classList.remove("expanded", "calm");
         if (!animate) {
           wrapEl.classList.remove("dock-hidden", "dock-collapsing", "dock-expanding");
+          CapyCursor.setDockedHidden(false);
           return;
         }
         wrapEl.classList.add("dock-hidden");
@@ -2351,6 +2570,12 @@
             applyPosition();
             wrapEl.classList.remove("dock-hidden", "dock-collapsing");
             wrapEl.classList.add("dock-expanding");
+            const hasBubbleNow = Boolean(lastState.modelBubble && lastState.modelBubble.text);
+            if (!hasBubbleNow) {
+              CapyCursor.releaseFrom(end, { durationMs: 380 });
+            } else {
+              CapyCursor.setDockedHidden(false);
+            }
             setTimeout(() => {
               if (wrapEl) wrapEl.classList.remove("dock-expanding");
             }, 240);
