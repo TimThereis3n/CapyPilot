@@ -92,7 +92,7 @@ CapyPilot/
 ├── llm-client.js              # 多服务商适配器：Gemini Interactions API 与 OpenAI 兼容接口
 ├── agent-engine.js            # 文字模式多步规划、结果校验与自动恢复引擎
 ├── sidepanel.html/css/js      # 独立设置面板：多服务商配置记忆与灵动岛宽度实时预览
-├── i18n.js                    # 中/英文国际化模块
+├── i18n.js                    # 中/英文语言模块
 ├── site-memory.js             # 按域名持久化的站点路径记忆
 ├── voice-controller.js        # 单句音频采集与浏览器语音识别回退
 ├── tts-controller.js          # 浏览器自然语音与 Gemini TTS / 自定义音色
