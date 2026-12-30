@@ -3203,6 +3203,65 @@
     return SENSITIVE_PATTERNS.some((re) => re.test(label));
   }
 
+  const VIDEO_PLAYER_SELECTOR =
+    "#movie_player, .html5-video-player, .bpx-player-container, .bpx-player-video-area, .plyr, .video-js";
+  let playerWakeTimer = null;
+  let playerWakeTarget = null;
+  let playerWakeUntil = 0;
+
+  function findEnclosingVideoPlayer(el) {
+    if (!el || el.nodeType !== 1 || typeof el.closest !== "function") return null;
+    return el.closest(VIDEO_PLAYER_SELECTOR);
+  }
+
+  function pulsePlayerMouse(player, el = null, overridePoint = null) {
+    if (!player || !player.isConnected) return;
+    try {
+      player.classList.remove("ytp-autohide", "ytp-autohide-active");
+    } catch (_) {}
+    const win = getElWindow(player);
+    const PtrEvt = win.PointerEvent || PointerEvent;
+    const MouseEvt = win.MouseEvent || MouseEvent;
+    const refEl = el && el.isConnected ? el : player;
+    const r = refEl.getBoundingClientRect();
+    const cx = overridePoint ? overridePoint.x : Math.round(r.left + r.width / 2);
+    const cy = overridePoint ? overridePoint.y : Math.round(r.top + r.height / 2);
+    const common = { bubbles: true, cancelable: true, view: win, clientX: cx, clientY: cy };
+    try {
+      player.dispatchEvent(new PtrEvt("pointerenter", { ...common, bubbles: false }));
+      player.dispatchEvent(new MouseEvt("mouseenter", { ...common, bubbles: false }));
+      player.dispatchEvent(new PtrEvt("pointermove", common));
+      player.dispatchEvent(new MouseEvt("mousemove", common));
+    } catch (_) {}
+    if (el && el !== player && el.isConnected) {
+      try {
+        el.dispatchEvent(new PtrEvt("pointermove", common));
+        el.dispatchEvent(new MouseEvt("mousemove", common));
+      } catch (_) {}
+    }
+  }
+
+  function wakePlayerControls(el, { overridePoint = null, holdMs = 4500 } = {}) {
+    const player = findEnclosingVideoPlayer(el);
+    if (!player) return null;
+    playerWakeTarget = player;
+    playerWakeUntil = Math.max(playerWakeUntil, Date.now() + holdMs);
+    pulsePlayerMouse(player, el, overridePoint);
+    if (!playerWakeTimer) {
+      playerWakeTimer = setInterval(() => {
+        if (!playerWakeTarget || !playerWakeTarget.isConnected || Date.now() >= playerWakeUntil) {
+          clearInterval(playerWakeTimer);
+          playerWakeTimer = null;
+          playerWakeTarget = null;
+          playerWakeUntil = 0;
+          return;
+        }
+        pulsePlayerMouse(playerWakeTarget);
+      }, 650);
+    }
+    return player;
+  }
+
   function dispatchPointerSequence(el, type, overridePoint = null) {
     const win = getElWindow(el);
     const rect = el.getBoundingClientRect();
@@ -3220,6 +3279,7 @@
     const MouseEvt = win.MouseEvent || MouseEvent;
 
     if (type === "hover") {
+      wakePlayerControls(el, { overridePoint: { x: cx, y: cy }, holdMs: 6500 });
       el.dispatchEvent(new PtrEvt("pointerenter", { ...common, bubbles: false }));
       el.dispatchEvent(new MouseEvt("mouseenter", { ...common, bubbles: false }));
       el.dispatchEvent(new PtrEvt("pointerover", common));
@@ -3228,6 +3288,7 @@
       return;
     }
 
+    wakePlayerControls(el, { overridePoint: { x: cx, y: cy }, holdMs: 4500 });
     el.dispatchEvent(new PtrEvt("pointerover", common));
     el.dispatchEvent(new MouseEvt("mouseover", common));
     el.dispatchEvent(new PtrEvt("pointerdown", common));
@@ -3322,6 +3383,28 @@
       html.capy-pilot-fs-lock, body.capy-pilot-fs-lock {
         overflow: hidden !important;
       }
+      html.capy-pilot-fs-lock #masthead-container,
+      html.capy-pilot-fs-lock ytd-masthead,
+      html.capy-pilot-fs-lock #secondary,
+      html.capy-pilot-fs-lock #below,
+      html.capy-pilot-fs-lock #related,
+      html.capy-pilot-fs-lock #comments,
+      html.capy-pilot-fs-lock #chat,
+      html.capy-pilot-fs-lock ytd-mini-guide-renderer,
+      html.capy-pilot-fs-lock tp-yt-app-drawer {
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+      [data-capy-fs-anc="1"] {
+        transform: none !important;
+        filter: none !important;
+        perspective: none !important;
+        contain: none !important;
+        will-change: auto !important;
+        isolation: auto !important;
+        z-index: auto !important;
+        overflow: visible !important;
+      }
       [data-capy-fs="1"] {
         position: fixed !important;
         inset: 0 !important;
@@ -3339,6 +3422,7 @@
         padding: 0 !important;
         border-radius: 0 !important;
         background: #000 !important;
+        transform: none !important;
         z-index: 2147483640 !important;
       }
       [data-capy-fs="1"] video {
@@ -3350,6 +3434,10 @@
         left: 0 !important;
         top: 0 !important;
       }
+      [data-capy-fs="1"] .ytp-chrome-bottom {
+        width: calc(100% - 24px) !important;
+        left: 12px !important;
+      }
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -3358,8 +3446,28 @@
     return Boolean(document.fullscreenElement || document.querySelector("[data-capy-fs='1']"));
   }
 
+  function isSkipAdElement(el, label = "") {
+    if (!el || el.nodeType !== 1) return false;
+    const node =
+      el.closest?.(
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot, [class*='skip-ad'], [class*='ad-skip'], [id*='skip-ad']"
+      ) || el;
+    const meta = [
+      label,
+      node.getAttribute?.("aria-label") || "",
+      node.getAttribute?.("title") || "",
+      typeof node.className === "string" ? node.className : "",
+      node.id || "",
+      (node.textContent || "").slice(0, 60)
+    ]
+      .join(" ")
+      .toLowerCase();
+    return /skip\s*ad|跳过广告|ytp-skip-ad-button|ytp-ad-skip-button|bpx-player-skip/.test(meta);
+  }
+
   function getFullscreenIntentMeta(el, label = "") {
     if (!el || el.nodeType !== 1) return { isFullscreen: false, isExit: false };
+    if (isSkipAdElement(el, label)) return { isFullscreen: false, isExit: false };
     const attrs = [
       label,
       el.getAttribute("aria-label") || "",
@@ -3425,10 +3533,17 @@
     }
   }
 
-  async function exitViewportFullscreen({ restoreWindow = true } = {}) {
+  function clearCapyFsAttributes() {
     document.querySelectorAll("[data-capy-fs='1']").forEach((node) => {
       node.removeAttribute("data-capy-fs");
     });
+    document.querySelectorAll("[data-capy-fs-anc='1']").forEach((node) => {
+      node.removeAttribute("data-capy-fs-anc");
+    });
+  }
+
+  async function exitViewportFullscreen({ restoreWindow = true } = {}) {
+    clearCapyFsAttributes();
     document.documentElement?.classList.remove("capy-pilot-fs-lock");
     document.body?.classList.remove("capy-pilot-fs-lock");
     window.dispatchEvent(new Event("resize"));
@@ -3463,13 +3578,23 @@
       return { ok: false, mode: "no_video" };
     }
     ensureCapyFullscreenStyle();
-    document.querySelectorAll("[data-capy-fs='1']").forEach((n) => n.removeAttribute("data-capy-fs"));
+    clearCapyFsAttributes();
     container.setAttribute("data-capy-fs", "1");
+    let anc = container.parentElement;
+    while (anc && anc !== document.body && anc !== document.documentElement) {
+      anc.setAttribute("data-capy-fs-anc", "1");
+      anc = anc.parentElement;
+    }
     document.documentElement?.classList.add("capy-pilot-fs-lock");
     document.body?.classList.add("capy-pilot-fs-lock");
     bindCapyFullscreenEscape();
     const winFsOk = await requestWindowFullscreen(true);
     window.dispatchEvent(new Event("resize"));
+    setTimeout(() => {
+      try {
+        window.dispatchEvent(new Event("resize"));
+      } catch (_) {}
+    }, 180);
     CapyIsland.onFullscreenChanged();
     await new Promise((r) => setTimeout(r, 90));
     const active = Boolean(document.fullscreenElement || container.getAttribute("data-capy-fs") === "1");
@@ -3724,6 +3849,7 @@
         let bestSnap = null;
         for (const rec of elementRegistry.values()) {
           if (!rec || !rec.el || !rec.el.isConnected || !isElementVisible(rec.el)) continue;
+          if (getFullscreenIntentMeta(rec.el, rec.label || "").isFullscreen) continue;
           const r = rec.el.getBoundingClientRect();
           const left = r.left + (rec.offsetX || 0);
           const top = r.top + (rec.offsetY || 0);
@@ -3777,6 +3903,7 @@
         };
       }
 
+      wakePlayerControls(clickable, { overridePoint: { x: targetLocalX, y: targetLocalY }, holdMs: 4500 });
       showPointHighlight(targetX, targetY, isEn ? `Click (${clampedX},${clampedY})` : `坐标点击 (${clampedX},${clampedY})`);
       const cursorPos = await CapyCursor.moveTo(targetX, targetY, { startCursor, clickEffect: true });
       dispatchPointerSequence(clickable, "click", { x: targetLocalX, y: targetLocalY });
@@ -3890,6 +4017,11 @@
       offsetY
     );
 
+    if (type === "click" || type === "hover") {
+      wakePlayerControls(el, {
+        holdMs: type === "hover" ? 6500 : 4500
+      });
+    }
     const cursorPos = await CapyCursor.moveTo(targetCx, targetCy, {
       startCursor,
       clickEffect: type === "click" || type === "type" || type === "select_option",

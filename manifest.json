@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CapyPilot",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Zero-build Chrome / Edge AI browser copilot with floating Dynamic Island, Capybara virtual cursor, Gemini Live & Qwen Omni WebRTC voice, and multi-provider automation.",
   "permissions": [
     "sidePanel",
