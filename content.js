@@ -3963,26 +3963,119 @@
     }
 
     if (type === "scroll") {
-      const dir = action.value || "down";
+      const rawDir = String(action.value || "down").trim().toLowerCase();
+      let dir = "";
+      if (/^(top|to[_ -]?top|page[_ -]?top|home|start|back[_ -]?to[_ -]?top|顶部|最顶部|顶端|最上面|回顶部|回到顶部|返回顶部)$/.test(rawDir)) {
+        dir = "top";
+      } else if (/^(bottom|to[_ -]?bottom|page[_ -]?bottom|end|footer|底部|最底部|最下面|到底部|回到底部)$/.test(rawDir)) {
+        dir = "bottom";
+      } else if (/^(up|page[_ -]?up|scroll[_ -]?up|向上|上翻|往上|上)$/.test(rawDir)) {
+        dir = "up";
+      } else if (/^(down|page[_ -]?down|scroll[_ -]?down|向下|下翻|往下|下)$/.test(rawDir)) {
+        dir = "down";
+      } else {
+        return {
+          executed: false,
+          cursorPos: CapyCursor.getNormalizedPos(),
+          error: isEn
+            ? `Unsupported scroll direction "${action.value}". Use top, bottom, up, or down.`
+            : `不支持的滚动方向「${action.value}」，请使用 top / bottom / up / down。`
+        };
+      }
+
+      // If viewport-fill fullscreen lock is active, exit it first so the page can scroll normally
+      if (
+        document.documentElement?.classList.contains("capy-pilot-fs-lock") ||
+        document.body?.classList.contains("capy-pilot-fs-lock")
+      ) {
+        await exitViewportFullscreen({ restoreWindow: true });
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 720;
       const scrollYTarget = dir === "up" || dir === "top" ? Math.round(vh * 0.38) : Math.round(vh * 0.62);
       await CapyCursor.moveTo(Math.round(vw * 0.56), scrollYTarget, { startCursor });
 
+      const getScrollEl = () => document.scrollingElement || document.documentElement || document.body;
+      const scroller = getScrollEl();
+      const beforeY = Math.round(window.scrollY || (scroller && scroller.scrollTop) || 0);
+      const maxScroll = Math.max(0, (scroller?.scrollHeight || document.documentElement.scrollHeight || 0) - vh);
       const amount = Math.round(vh * 0.72);
-      if (dir === "top") window.scrollTo({ top: 0, behavior: "smooth" });
-      else if (dir === "bottom") window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
-      else if (dir === "up") window.scrollBy({ top: -amount, behavior: "smooth" });
-      else window.scrollBy({ top: amount, behavior: "smooth" });
 
-      const settle = await waitForPageSettle(beforeUrl, 1200, 320);
+      // Helper for sites with inner overflow-y scroll containers (e.g., SPAs, YouTube layouts)
+      const scrollInnerContainers = (mode) => {
+        try {
+          const candidates = Array.from(document.querySelectorAll("main, [role='main'], ytd-app, #content, #primary, div"))
+            .filter((el) => {
+              if (el.id && el.id.startsWith("capy-pilot-")) return false;
+              if (el.scrollHeight <= el.clientHeight + 40) return false;
+              const ov = window.getComputedStyle(el).overflowY;
+              return ov === "auto" || ov === "scroll" || ov === "overlay";
+            })
+            .slice(0, 6);
+          for (const el of candidates) {
+            if (mode === "top" && el.scrollTop > 0) el.scrollTop = 0;
+            else if (mode === "bottom") el.scrollTop = el.scrollHeight;
+            else if (mode === "up" && el.scrollTop > 0) el.scrollTop = Math.max(0, el.scrollTop - amount);
+            else if (mode === "down" && el.scrollTop < el.scrollHeight - el.clientHeight) {
+              el.scrollTop = Math.min(el.scrollHeight, el.scrollTop + amount);
+            }
+          }
+        } catch (_) {}
+      };
+
+      if (dir === "top") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        await new Promise((r) => setTimeout(r, 360));
+        window.scrollTo({ top: 0, behavior: "instant" });
+        if (scroller) scroller.scrollTop = 0;
+        if (document.documentElement) document.documentElement.scrollTop = 0;
+        if (document.body) document.body.scrollTop = 0;
+        scrollInnerContainers("top");
+      } else if (dir === "bottom") {
+        const dest = Math.max(maxScroll, document.documentElement.scrollHeight || 0);
+        window.scrollTo({ top: dest, behavior: "smooth" });
+        await new Promise((r) => setTimeout(r, 360));
+        window.scrollTo({ top: dest, behavior: "instant" });
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+        scrollInnerContainers("bottom");
+      } else if (dir === "up") {
+        window.scrollBy({ top: -amount, behavior: "smooth" });
+        await new Promise((r) => setTimeout(r, 320));
+        if (Math.round(window.scrollY || 0) === beforeY) scrollInnerContainers("up");
+      } else {
+        window.scrollBy({ top: amount, behavior: "smooth" });
+        await new Promise((r) => setTimeout(r, 320));
+        if (Math.round(window.scrollY || 0) === beforeY) scrollInnerContainers("down");
+      }
+
+      const settle = await waitForPageSettle(beforeUrl, 800, 180);
+      const afterY = Math.round(window.scrollY || (getScrollEl()?.scrollTop) || 0);
+      const newMax = Math.max(1, (getScrollEl()?.scrollHeight || document.documentElement.scrollHeight || 0) - vh);
+      const scrollPct = maxScroll <= 0 ? 0 : Math.max(0, Math.min(100, Math.round((afterY / newMax) * 100)));
       const dirZh = dir === "up" ? "上" : dir === "top" ? "顶部" : dir === "bottom" ? "底部" : "下";
+      const summary =
+        dir === "top"
+          ? isEn
+            ? `Reached page top (scrollY=${afterY}, 0%)`
+            : `已回到页面最顶部（scrollY=${afterY}）`
+          : dir === "bottom"
+            ? isEn
+              ? `Reached page bottom (scrollY=${afterY}, ${scrollPct}%)`
+              : `已滚动到页面底部（${scrollPct}%）`
+            : isEn
+              ? `Scrolled ${dir} (${beforeY} -> ${afterY}, ${scrollPct}%)`
+              : `已向${dirZh}滚动页面（${beforeY} → ${afterY}，${scrollPct}%）`;
+
       return {
         executed: true,
         ...settle,
+        scrollY: afterY,
+        scrollPct,
         domChanged: true,
         cursorPos: CapyCursor.getNormalizedPos(),
-        summary: isEn ? `Scrolled ${dir}` : `已向${dirZh}滚动页面`
+        summary
       };
     }
 
@@ -4013,6 +4106,8 @@
         " ": { code: "Space", keyCode: 32 },
         Enter: { code: "Enter", keyCode: 13 },
         Escape: { code: "Escape", keyCode: 27 },
+        Home: { code: "Home", keyCode: 36 },
+        End: { code: "End", keyCode: 35 },
         f: { code: "KeyF", keyCode: 70 },
         F: { code: "KeyF", keyCode: 70 },
         m: { code: "KeyM", keyCode: 77 },
@@ -4050,6 +4145,34 @@
       target.dispatchEvent(new KeyEvt("keydown", keyInit));
       target.dispatchEvent(new KeyEvt("keypress", keyInit));
       target.dispatchEvent(new KeyEvt("keyup", keyInit));
+      if (!isEditing && (normalizedKey === "Home" || normalizedKey === "End")) {
+        if (
+          document.documentElement?.classList.contains("capy-pilot-fs-lock") ||
+          document.body?.classList.contains("capy-pilot-fs-lock")
+        ) {
+          await exitViewportFullscreen({ restoreWindow: true });
+        }
+        const dest = normalizedKey === "Home" ? 0 : (document.scrollingElement || document.documentElement).scrollHeight || 0;
+        window.scrollTo({ top: dest, behavior: "instant" });
+        if (document.scrollingElement) document.scrollingElement.scrollTop = dest;
+        if (document.documentElement) document.documentElement.scrollTop = dest;
+        if (document.body) document.body.scrollTop = dest;
+        return {
+          executed: true,
+          scrollY: Math.round(window.scrollY || 0),
+          scrollPct: normalizedKey === "Home" ? 0 : 100,
+          domChanged: true,
+          cursorPos: CapyCursor.getNormalizedPos(),
+          summary:
+            normalizedKey === "Home"
+              ? isEn
+                ? "Scrolled to page top (Home)"
+                : "已回到页面最顶部（Home）"
+              : isEn
+                ? "Scrolled to page bottom (End)"
+                : "已滚动到页面底部（End）"
+        };
+      }
       if (normalizedKey === "Enter" && target.form) {
         target.form.requestSubmit?.();
       }
