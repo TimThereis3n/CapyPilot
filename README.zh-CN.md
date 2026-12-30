@@ -34,7 +34,7 @@ https://github.com/user-attachments/assets/c02a1dac-4fb2-415a-9b62-10863cacb825
 
 * **双引擎实时双向语音（零后端直连）**
   * **Google Gemini Live（`gemini-live-1`）**：基于 WebSocket 双向音频流，支持 `sessionResumption`、`contextWindowCompression`、`goAway` 到期前无缝切换与异常指数退避热重连。
-  * **通义千问 Qwen Omni Realtime（`qwen3.8-omni-flash-realtime` / `qwen3.5-omni-*`）**：基于浏览器原生 **WebRTC** 直连百炼平台（SDP 鉴权 + DataChannel 事件同步），支持北京 / 新加坡地域与 Workspace ID 专属域名、13 种实时人声与一键试听，并采用按需短脉冲视频轨发帧，空闲期零视频 Token 消耗。
+  * **通义千问 Qwen Omni Realtime（`qwen3.8-omni-flash-realtime` / `qwen3.5-omni-*`）**：基于浏览器原生 **WebRTC** 直连百炼平台（SDP 鉴权 + DataChannel 事件同步），支持不同地域与 Workspace ID 专属域名、13 种实时人声与一键试听，并采用按需短脉冲视频轨发帧，空闲期零视频 Token 消耗。
   * **省额模式（默认开启）**：客户端人声能量静默门控大幅降低静默待机音频上传消耗；日常优先依赖轻量 DOM 结构，仅在必要时按需截屏，同时保持零截图的登录墙检测。
 * **无侵入悬浮灵动岛与后台持久会话**
   * **跨页不断线**：基于 MV3 Offscreen Document 承载实时音频流与执行状态，切换标签页或跳转网址期间保持语音会话不断开。
@@ -69,7 +69,7 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 1. 首次点击工具栏中的 **CapyPilot** 图标会自动打开设置面板。
 2. 选择模型服务商并填写凭证：
    * **Google Gemini**：填入 API Key 保存即可开启 Gemini Live 实时语音与文字操控。
-   * **通义千问 Qwen**：填入百炼 API Key、选择地域（北京 / 新加坡）并填入业务空间 **Workspace ID**（`qwen3.8-omni-flash-realtime` 必填），可先点 **试听** 验证人声与链路，保存后即可使用 WebRTC 实时语音。
+   * **通义千问 Qwen**：填入百炼 API Key、选择地域并填入业务空间 **Workspace ID**（`qwen3.8-omni-flash-realtime` 必填），可先点 **试听** 验证人声与链路，保存后即可使用 WebRTC 实时语音。
    * **DeepSeek / Kimi / 智谱 GLM / OpenAI**：填入 API Key 保存即可在灵动岛下拉输入框中使用文字多步自动化。
 3. 在任意 `http://` 或 `https://` 网页点击工具栏图标即可呼出灵动岛；再次点击图标或点击下拉栏右下角 `✕` 可在全部标签页中隐藏。
 
