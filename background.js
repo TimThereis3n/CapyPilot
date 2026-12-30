@@ -14,6 +14,7 @@ let islandVisible = false;
 let islandOffsetX = 0;
 let islandTopY = 4;
 let islandWidth = 300;
+let islandDocked = false;
 let islandState = {
   liveState: "idle",
   muted: false,
@@ -115,6 +116,7 @@ async function pushIslandToTab(tabId, { openDrawer = false } = {}) {
         offsetX: islandOffsetX,
         topY: islandTopY,
         width: islandWidth,
+        docked: islandDocked,
         state: islandState,
         cursorPos: lastCursorPos,
         showCursor: showVirtualCursor,
@@ -150,6 +152,7 @@ async function pushIslandToAllTabs() {
               offsetX: islandOffsetX,
               topY: islandTopY,
               width: islandWidth,
+              docked: islandDocked,
               state: islandState,
               cursorPos: lastCursorPos,
               showCursor: showVirtualCursor
@@ -164,6 +167,7 @@ async function pushIslandToAllTabs() {
 
 async function hideIslandEverywhere() {
   islandVisible = false;
+  islandDocked = false;
   islandState = {
     ...islandState,
     liveState: "idle",
@@ -752,6 +756,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           offsetX: islandOffsetX,
           topY: islandTopY,
           width: islandWidth,
+          docked: islandDocked,
           state: islandState,
           cursorPos: lastCursorPos,
           showCursor: showVirtualCursor
@@ -891,6 +896,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === "BG_ISLAND_HIDE") {
         await hideIslandEverywhere();
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === "BG_ISLAND_SET_DOCKED") {
+        islandDocked = Boolean(msg.docked);
+        await pushIslandToAllTabs();
+        sendResponse({ ok: true, docked: islandDocked });
         return;
       }
 
@@ -1169,6 +1181,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (msg.type === "BG_SET_WINDOW_FULLSCREEN") {
+        const targetTab = (sender && sender.tab) || (await getActiveTab());
+        if (!targetTab || !targetTab.windowId) {
+          sendResponse({ ok: false, error: isEn ? "No browser window found" : "未找到浏览器窗口" });
+          return;
+        }
+        try {
+          const wantFs = Boolean(msg.fullscreen);
+          const win = await chrome.windows.update(targetTab.windowId, {
+            state: wantFs ? "fullscreen" : "normal"
+          });
+          sendResponse({ ok: true, state: (win && win.state) || (wantFs ? "fullscreen" : "normal") });
+        } catch (err) {
+          sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+        }
+        return;
+      }
+
       if (msg.type === "BG_NAVIGATE") {
         let tab = await getActiveTab();
         const url = msg.url;
@@ -1179,7 +1209,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           });
           return;
         }
-        if (msg.newTab || !tab) {
+        const normalizeHost = (raw) => {
+          try {
+            return new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
+          } catch (_) {
+            return "";
+          }
+        };
+        const currentHost = tab && tab.url && /^https?:\/\//i.test(tab.url) ? normalizeHost(tab.url) : "";
+        const targetHost = normalizeHost(url);
+        const shouldOpenNewTab =
+          msg.newTab === true
+            ? true
+            : msg.newTab === false
+              ? false
+              : !tab || (Boolean(currentHost) && Boolean(targetHost) && currentHost !== targetHost);
+
+        if (shouldOpenNewTab || !tab) {
           tab = await chrome.tabs.create({ url, active: true });
           recordTabActivation(tab.id);
         } else {
@@ -1187,14 +1233,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         const loaded = await waitForTabComplete(tab.id, 12000);
         // Brief settle delay for SPA hydration
-        await new Promise((r) => setTimeout(r, 450));
+        await new Promise((r) => setTimeout(r, 380));
         if (liveWatchActive) {
           syncTabLiveWatch(tab.id, true);
         }
         if (isScriptableUrl((loaded && loaded.url) || url)) {
           arriveCursorOnTab(tab.id, 520, 210);
         }
-        sendResponse({ ok: true, tab: loaded || tab, openedNewTab: Boolean(msg.newTab) });
+        sendResponse({ ok: true, tab: loaded || tab, openedNewTab: Boolean(shouldOpenNewTab) });
         return;
       }
 
@@ -1225,15 +1271,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
-        const res = await sendToTabWithRecovery(
-          tab.id,
-          {
-            type: "CONTENT_EXTRACT_SNAPSHOT",
-            maxElements: msg.maxElements || 110,
-            lang: currentLang
-          },
-          0
-        );
+        const res = await Promise.race([
+          sendToTabWithRecovery(
+            tab.id,
+            {
+              type: "CONTENT_EXTRACT_SNAPSHOT",
+              maxElements: msg.maxElements || 110,
+              lang: currentLang
+            },
+            0
+          ),
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error(isEn ? "Timed out reading the active page" : "读取当前页面超时，请刷新网页后重试")),
+              8000
+            )
+          )
+        ]);
         const merged = await mergeCrossOriginFrames(tab.id, res.snapshot);
         sendResponse({ ok: true, snapshot: merged, tabId: tab.id });
         return;

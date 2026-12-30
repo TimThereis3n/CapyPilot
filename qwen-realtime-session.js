@@ -36,6 +36,16 @@ export const QWEN_LIVE_VOICES = [
   "Aiden"
 ];
 
+const QWEN_38_ONLY_VOICES = new Set(["Cici", "Zane"]);
+
+export function getQwenLiveVoicesForModel(model = "qwen3.8-omni-flash-realtime") {
+  const cleanModel = String(model || "").trim();
+  if (/^qwen3\.5/i.test(cleanModel)) {
+    return QWEN_LIVE_VOICES.filter((v) => !QWEN_38_ONLY_VOICES.has(v));
+  }
+  return [...QWEN_LIVE_VOICES];
+}
+
 function makeEventId() {
   try {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -303,6 +313,7 @@ export class QwenRealtimeSession {
     // Quiet-by-default post-action gate
     this.quietActionGate = false;
     this.quietTextBuf = "";
+    this.quietUnmuteTimer = null;
     this.modelSpeaking = false;
   }
 
@@ -368,7 +379,25 @@ export class QwenRealtimeSession {
     this.remoteAudioEl.muted = Boolean(this.quietActionGate);
   }
 
+  clearQuietUnmuteTimer() {
+    if (this.quietUnmuteTimer) {
+      clearTimeout(this.quietUnmuteTimer);
+      this.quietUnmuteTimer = null;
+    }
+  }
+
+  scheduleQuietUnmute(delayMs = 1800) {
+    this.clearQuietUnmuteTimer();
+    this.quietTextBuf = "";
+    this.quietUnmuteTimer = setTimeout(() => {
+      this.quietUnmuteTimer = null;
+      this.quietActionGate = false;
+      this.applyRemoteAudioMute();
+    }, delayMs);
+  }
+
   releaseQuietGate() {
+    this.clearQuietUnmuteTimer();
     if (!this.quietActionGate) return;
     this.quietActionGate = false;
     this.applyRemoteAudioMute();
@@ -380,6 +409,7 @@ export class QwenRealtimeSession {
   }
 
   resetQuietGate() {
+    this.clearQuietUnmuteTimer();
     this.quietActionGate = false;
     this.quietTextBuf = "";
     this.applyRemoteAudioMute();
@@ -739,6 +769,7 @@ export class QwenRealtimeSession {
   }
 
   closePeerConnection() {
+    this.clearQuietUnmuteTimer();
     if (this.abortController) {
       try {
         this.abortController.abort();
@@ -908,7 +939,8 @@ export class QwenRealtimeSession {
     const apiKey = String(config.apiKey || "").trim();
     const model = String(config.qwenRealtimeModel || "qwen3.8-omni-flash-realtime").trim() || "qwen3.8-omni-flash-realtime";
     const voice = String(config.qwenLiveVoice || config.liveVoice || "Tina").trim() || "Tina";
-    const effectiveVoice = QWEN_LIVE_VOICES.includes(voice) ? voice : "Tina";
+    const validVoices = getQwenLiveVoicesForModel(model);
+    const effectiveVoice = validVoices.includes(voice) ? voice : "Tina";
     const endpoint = resolveQwenRealtimeEndpoint({
       workspaceId: config.qwenWorkspaceId,
       region: config.qwenRegion,
@@ -1254,7 +1286,8 @@ export class QwenRealtimeSession {
             if (shouldBreakQuietGate(this.quietTextBuf)) {
               this.releaseQuietGate();
             } else {
-              this.resetQuietGate();
+              // Keep remote <audio> muted briefly so buffered WebRTC RTP audio frames drain silently
+              this.scheduleQuietUnmute(1800);
             }
           }
           if (this.modelCaptionBuf.trim()) {
@@ -1362,7 +1395,7 @@ export class QwenRealtimeSession {
     this.toolExecBusy = true;
     const batch = this.pendingToolCalls.splice(0, this.pendingToolCalls.length);
     try {
-      const { functionResponses, shouldEnableQuietGate, hadBlockerOrError } = await executeLiveToolCalls({
+      const { functionResponses, shouldEnableQuietGate, hadBlockerOrError, needsFollowUp } = await executeLiveToolCalls({
         functionCalls: batch,
         bridge: this.bridge,
         memoryStore: this.memoryStore,
@@ -1385,6 +1418,7 @@ export class QwenRealtimeSession {
       });
 
       if (shouldEnableQuietGate) {
+        this.clearQuietUnmuteTimer();
         this.quietActionGate = true;
         this.quietTextBuf = "";
         this.applyRemoteAudioMute();
@@ -1404,10 +1438,15 @@ export class QwenRealtimeSession {
             }
           });
         }
-        this.sendModelEvent({
-          event_id: makeEventId(),
-          type: "response.create"
-        });
+        // Only ask the model to generate a follow-up turn when needed (read info, error, login blocker, or [OBSTRUCTION])
+        if (needsFollowUp) {
+          this.sendModelEvent({
+            event_id: makeEventId(),
+            type: "response.create"
+          });
+        } else if (shouldEnableQuietGate) {
+          this.scheduleQuietUnmute(1800);
+        }
       }
     } finally {
       this.toolExecBusy = false;
@@ -1465,15 +1504,25 @@ export class QwenRealtimeSession {
 export class QwenVoicePreviewer {
   constructor() {
     this.pc = null;
+    this.channels = new Set();
     this.audioEl = null;
+    this.remoteStream = null;
     this.abortController = null;
     this.timeoutId = null;
+    this.closeTimer = null;
+    this.cancelActive = null;
+    this.runId = 0;
   }
 
   stop() {
+    this.runId += 1;
     if (this.timeoutId) {
       clearTimeout(this.timeoutId);
       this.timeoutId = null;
+    }
+    if (this.closeTimer) {
+      clearTimeout(this.closeTimer);
+      this.closeTimer = null;
     }
     if (this.abortController) {
       try {
@@ -1481,11 +1530,33 @@ export class QwenVoicePreviewer {
       } catch (_) {}
       this.abortController = null;
     }
-    if (this.pc) {
+    this.channels.forEach((ch) => {
       try {
-        this.pc.close();
+        ch.onopen = null;
+        ch.onmessage = null;
+        ch.onerror = null;
+        ch.onclose = null;
+        ch.close();
       } catch (_) {}
+    });
+    this.channels.clear();
+    if (this.pc) {
+      const oldPc = this.pc;
       this.pc = null;
+      try {
+        oldPc.onconnectionstatechange = null;
+        oldPc.ondatachannel = null;
+        oldPc.ontrack = null;
+        oldPc.close();
+      } catch (_) {}
+    }
+    if (this.remoteStream) {
+      this.remoteStream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch (_) {}
+      });
+      this.remoteStream = null;
     }
     if (this.audioEl) {
       try {
@@ -1494,6 +1565,11 @@ export class QwenVoicePreviewer {
         this.audioEl.remove();
       } catch (_) {}
       this.audioEl = null;
+    }
+    if (this.cancelActive) {
+      const cancel = this.cancelActive;
+      this.cancelActive = null;
+      cancel();
     }
   }
 
@@ -1508,6 +1584,7 @@ export class QwenVoicePreviewer {
     onStatus = () => {}
   }) {
     this.stop();
+    const runId = this.runId;
     const isEn = lang === "en";
     if (!apiKey || !apiKey.trim()) {
       throw new Error(isEn ? "Please enter your Qwen API Key first" : "请先填写通义千问 API Key");
@@ -1519,6 +1596,7 @@ export class QwenVoicePreviewer {
     this.abortController = new AbortController();
 
     const remoteStream = new MediaStream();
+    this.remoteStream = remoteStream;
     const audioEl = document.createElement("audio");
     audioEl.autoplay = true;
     document.body?.appendChild(audioEl);
@@ -1528,32 +1606,52 @@ export class QwenVoicePreviewer {
 
     return new Promise(async (resolve, reject) => {
       let settled = false;
+      let sessionCreated = false;
+      let eventChannel = null;
       let updateSent = false;
       let gotAudio = false;
 
-      const done = (err) => {
+      const isStale = () => this.runId !== runId;
+
+      const done = (err, { cancelled = false } = {}) => {
         if (settled) return;
         settled = true;
-        if (this.timeoutId) {
-          clearTimeout(this.timeoutId);
-          this.timeoutId = null;
+        if (this.runId === runId) {
+          this.cancelActive = null;
+          if (this.timeoutId) {
+            clearTimeout(this.timeoutId);
+            this.timeoutId = null;
+          }
+        }
+        if (cancelled) {
+          resolve({ cancelled: true });
+          return;
         }
         if (err) {
-          this.stop();
+          if (this.runId === runId) this.stop();
           reject(err instanceof Error ? err : new Error(String(err)));
         } else {
           // Keep audio playing briefly so user hears full greeting before closing peer connection
-          setTimeout(() => this.stop(), 3600);
-          resolve();
+          if (this.runId === runId) {
+            if (this.closeTimer) clearTimeout(this.closeTimer);
+            this.closeTimer = setTimeout(() => {
+              if (this.runId === runId) this.stop();
+            }, 3600);
+          }
+          resolve({ cancelled: false });
         }
       };
 
+      this.cancelActive = () => done(null, { cancelled: true });
+
       this.timeoutId = setTimeout(() => {
+        if (isStale()) return;
         if (gotAudio) done();
         else done(new Error(isEn ? "Voice preview timed out" : "试听连接超时"));
       }, 14000);
 
       pc.ontrack = ({ track }) => {
+        if (isStale()) return;
         if (track.kind === "audio") {
           gotAudio = true;
           remoteStream.addTrack(track);
@@ -1562,8 +1660,63 @@ export class QwenVoicePreviewer {
         }
       };
 
+      pc.onconnectionstatechange = () => {
+        if (isStale() || settled) return;
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+          if (gotAudio) done();
+          else {
+            done(
+              new Error(
+                isEn
+                  ? `Voice preview connection ${pc.connectionState}`
+                  : `试听连接中断（${pc.connectionState}）`
+              )
+            );
+          }
+        }
+      };
+
+      const trySendSessionUpdate = () => {
+        if (
+          isStale() ||
+          settled ||
+          updateSent ||
+          !sessionCreated ||
+          !eventChannel ||
+          eventChannel.readyState !== "open"
+        ) {
+          return;
+        }
+        updateSent = true;
+        onStatus(isEn ? `Connecting ${voiceName}…` : `正在连接 ${voiceName}…`);
+        eventChannel.send(
+          JSON.stringify({
+            event_id: makeEventId(),
+            type: "session.update",
+            session: {
+              modalities: ["text", "audio"],
+              voice: voiceName,
+              audio: { output: { voice: voiceName } },
+              instructions: isEn
+                ? "You are doing a brief voice preview. Say a short, warm English greeting under 12 words."
+                : "你正在进行声音试听，请只用自然中文简短打个招呼，不超过15个字。",
+              turn_detection: { type: "server_vad" },
+              enable_search: false
+            }
+          })
+        );
+      };
+
       const bindDc = (ch) => {
+        if (!ch) return;
+        this.channels.add(ch);
+        ch.onopen = () => {
+          if (isStale() || settled) return;
+          if (!eventChannel) eventChannel = ch;
+          trySendSessionUpdate();
+        };
         ch.onmessage = ({ data }) => {
+          if (isStale() || settled) return;
           let evt;
           try {
             evt = JSON.parse(data);
@@ -1571,25 +1724,10 @@ export class QwenVoicePreviewer {
             return;
           }
           if (!evt || !evt.type) return;
-          if (evt.type === "session.created" && !updateSent && ch.readyState === "open") {
-            updateSent = true;
-            onStatus(isEn ? `Connecting ${voiceName}…` : `正在连接 ${voiceName}…`);
-            ch.send(
-              JSON.stringify({
-                event_id: makeEventId(),
-                type: "session.update",
-                session: {
-                  modalities: ["text", "audio"],
-                  voice: voiceName,
-                  audio: { output: { voice: voiceName } },
-                  instructions: isEn
-                    ? "You are doing a brief voice preview. Say a short, warm English greeting under 12 words."
-                    : "你正在进行声音试听，请只用自然中文简短打个招呼，不超过15个字。",
-                  turn_detection: { type: "server_vad" },
-                  enable_search: false
-                }
-              })
-            );
+          if (evt.type === "session.created") {
+            sessionCreated = true;
+            eventChannel = ch;
+            trySendSessionUpdate();
           } else if (evt.type === "session.updated" && ch.readyState === "open") {
             onStatus(isEn ? `Playing ${voiceName}…` : `正在播放 ${voiceName}…`);
             ch.send(
@@ -1610,16 +1748,40 @@ export class QwenVoicePreviewer {
             done(new Error(evt.error?.message || evt.error?.code || "Preview error"));
           }
         };
+        ch.onerror = () => {
+          if (isStale() || settled) return;
+          if (ch === eventChannel) {
+            if (gotAudio) done();
+            else done(new Error(isEn ? "Voice preview channel error" : "试听数据通道异常"));
+          }
+        };
+        ch.onclose = () => {
+          this.channels.delete(ch);
+          if (isStale() || settled) return;
+          if (ch === eventChannel) {
+            if (gotAudio) done();
+            else done(new Error(isEn ? "Voice preview connection closed" : "试听连接已关闭"));
+          }
+        };
+        if (ch.readyState === "open") {
+          ch.onopen();
+        }
       };
 
-      pc.ondatachannel = ({ channel }) => bindDc(channel);
+      pc.ondatachannel = ({ channel }) => {
+        if (isStale()) return;
+        bindDc(channel);
+      };
       bindDc(pc.createDataChannel("oai-events"));
 
       try {
         onStatus(isEn ? `Connecting ${voiceName}…` : `正在连接 ${voiceName}…`);
         const offer = await pc.createOffer();
+        if (isStale()) return;
         await pc.setLocalDescription(offer);
+        if (isStale()) return;
         await waitForIceComplete(pc, this.abortController.signal, 9000);
+        if (isStale()) return;
         const resp = await fetch(endpoint, {
           method: "POST",
           headers: {
@@ -1630,6 +1792,7 @@ export class QwenVoicePreviewer {
           signal: this.abortController.signal
         });
         const text = await resp.text();
+        if (isStale()) return;
         if (!resp.ok) {
           throw new Error(parseSdpErrorText(text, resp.status, lang));
         }
@@ -1637,8 +1800,10 @@ export class QwenVoicePreviewer {
         if (!answer.startsWith("v=")) {
           throw new Error(parseSdpErrorText(text, resp.status, lang));
         }
+        if (isStale()) return;
         await pc.setRemoteDescription({ type: "answer", sdp: answer });
       } catch (err) {
+        if (isStale()) return;
         done(err);
       }
     });

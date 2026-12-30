@@ -68,7 +68,7 @@ function scheduleUserTextFade(delayMs = 3000) {
   if (userTextClearTimer) clearTimeout(userTextClearTimer);
   userTextClearTimer = setTimeout(() => {
     userTextClearTimer = null;
-    if (state.liveState === "live" && (state.userText || state.statusHint)) {
+    if ((state.liveState === "live" || state.liveState === "idle") && (state.userText || state.statusHint)) {
       state.userText = "";
       state.statusHint = "";
       pushStateToBackground(true);
@@ -115,8 +115,13 @@ const browserBridge = {
   getSnapshot(tabId) {
     return chrome.runtime.sendMessage({ type: "BG_GET_SNAPSHOT", tabId, lang: activeLang });
   },
-  navigate(url, { newTab = false } = {}) {
-    return chrome.runtime.sendMessage({ type: "BG_NAVIGATE", url, newTab: Boolean(newTab), lang: activeLang });
+  navigate(url, { newTab = null } = {}) {
+    return chrome.runtime.sendMessage({
+      type: "BG_NAVIGATE",
+      url,
+      newTab: typeof newTab === "boolean" ? newTab : null,
+      lang: activeLang
+    });
   },
   executeAction(tabId, action, safeMode) {
     return chrome.runtime.sendMessage({ type: "BG_EXECUTE_ACTION", tabId, action, safeMode, lang: activeLang });
@@ -307,13 +312,15 @@ const engine = new CapyPilotAgentEngine({
         } else if (evt.state === "done") {
           if (!activeLiveSession.isActive) state.liveState = "idle";
           state.statusHint = "";
-          if (evt.speakReply === false) {
+          const executedCount = Number((evt.metrics && evt.metrics.actionsExecuted) || 0);
+          if (evt.speakReply === false && executedCount > 0) {
             playBubblePop();
             state.modelBubble = null;
             scheduleUserTextFade(2200);
           } else {
             state.modelBubble = { text: evt.message || (isEn ? "Done" : "已完成"), isFinal: true, kind: "reply" };
             ttsPlayer.speak(evt.message, { ...currentConfig, resolvedLang: activeLang });
+            scheduleUserTextFade(4000);
           }
           pushStateToBackground(true);
         } else if (evt.state === "waiting_user") {
@@ -372,8 +379,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       if (msg.type === "OFFSCREEN_SYNC_CONFIG") {
         const cfg = await loadConfig(msg.config || null);
+        const supportsLive = !cfg.provider || cfg.provider === "gemini" || cfg.provider === "qwen";
         for (const sess of [geminiLiveSession, qwenLiveSession]) {
           sess.silenceGate = cfg.liveSilenceGate !== false;
+          if (!supportsLive && sess.isActive) {
+            sess.stop(activeLang === "en" ? "Switched to text mode" : "已切换为文字模式");
+            continue;
+          }
           if (sess.isActive) {
             sess.setAutoVision(cfg.liveAutoVision === true, { pushImmediately: false });
             sess.lang = cfg.resolvedLang;
@@ -453,24 +465,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({ ok: false, needsApiKey: true });
           return;
         }
+        if (userTextClearTimer) {
+          clearTimeout(userTextClearTimer);
+          userTextClearTimer = null;
+        }
         state.userText = text;
         state.modelBubble = null;
         pushStateToBackground(true);
 
+        const supportsLive = !cfg.provider || cfg.provider === "gemini" || cfg.provider === "qwen";
         const runTextEngine = () => {
+          console.info("[CapyPilot] runTextEngine", { provider: cfg.provider, model: cfg.model, running: engine.running });
           engine.run(text, cfg).catch((err) => {
+            console.error("[CapyPilot] engine.run error", err);
             state.liveState = "idle";
+            state.statusHint = "";
             state.modelBubble = { text: (err && err.message) || String(err), isFinal: true, kind: "error" };
             pushStateToBackground(true);
           });
         };
 
-        if (activeLiveSession.isActive) {
+        if (supportsLive && activeLiveSession.isActive) {
+          console.info("[CapyPilot] sendText -> activeLiveSession", { provider: cfg.provider });
           const accepted = activeLiveSession.sendText(text, runTextEngine);
           if (accepted === false) {
             runTextEngine();
           }
         } else {
+          if (!supportsLive && activeLiveSession.isActive) {
+            activeLiveSession.stop();
+          }
           runTextEngine();
         }
         sendResponse({ ok: true });

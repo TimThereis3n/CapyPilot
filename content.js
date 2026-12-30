@@ -707,6 +707,8 @@
     let layer = null;
     let pointerEl = null;
     let typingPill = null;
+    let keycapEl = null;
+    let keycapTimer = null;
     let pos = { x: 0, y: 0, initialized: false };
     let rafId = null;
     let hideTimer = null;
@@ -774,6 +776,24 @@
             transition: opacity 140ms ease, transform 140ms ease;
           }
           .pill.show { opacity: 1; transform: scale(1); }
+          .keycap {
+            position: absolute;
+            left: 26px;
+            top: -12px;
+            border-radius: 7px;
+            border: 2px solid #2B1D14;
+            background: #FFF6E8;
+            color: #2B1D14;
+            padding: 2px 7px;
+            font: 800 10px/1.2 system-ui, -apple-system, sans-serif;
+            letter-spacing: 0.02em;
+            white-space: nowrap;
+            box-shadow: 0 2px 0 #2B1D14;
+            opacity: 0;
+            transform: translateY(4px) scale(0.85);
+            transition: opacity 120ms ease, transform 120ms ease;
+          }
+          .keycap.show { opacity: 1; transform: translateY(0) scale(1); }
           .ripple {
             position: fixed;
             width: 24px;
@@ -804,12 +824,14 @@
           <div class="ptr">
             ${W1_CURSOR_SVG}
             <div class="pill">···</div>
+            <div class="keycap"></div>
           </div>
         </div>
       `;
       layer = shadow.querySelector(".layer");
       pointerEl = shadow.querySelector(".ptr");
       typingPill = shadow.querySelector(".pill");
+      keycapEl = shadow.querySelector(".keycap");
       (document.documentElement || document.body).appendChild(host);
       return true;
     }
@@ -922,7 +944,7 @@
       // Slight gentle arc for natural human-like glide (no dashed trail, no teleport!)
       const mx = (sx + clampedX) / 2;
       const my = (sy + clampedY) / 2 - Math.min(26, dist * 0.12);
-      const dur = dist < 8 ? 55 : Math.max(175, Math.min(290, 120 + dist * 0.24));
+      const dur = dist < 8 ? 65 : Math.max(240, Math.min(440, 160 + dist * 0.32));
       const t0 = performance.now();
 
       return new Promise((resolve) => {
@@ -944,21 +966,24 @@
           rafId = null;
 
           if (clickEffect) {
-            pointerEl.classList.add("pressing");
-            spawnClickRipple(clampedX, clampedY);
+            // Brief human settle pause before clicking down
             setTimeout(() => {
-              if (pointerEl) pointerEl.classList.remove("pressing");
-              if (showTyping && typingPill) typingPill.classList.add("show");
-              scheduleAutoFade(5500);
-              resolve(getNormalizedPos());
-            }, 105);
+              if (pointerEl) pointerEl.classList.add("pressing");
+              spawnClickRipple(clampedX, clampedY);
+              setTimeout(() => {
+                if (pointerEl) pointerEl.classList.remove("pressing");
+                if (showTyping && typingPill) typingPill.classList.add("show");
+                scheduleAutoFade(5500);
+                resolve(getNormalizedPos());
+              }, 130);
+            }, 55);
           } else if (hoverEffect) {
             pointerEl.classList.add("hovering");
             setTimeout(() => {
               if (pointerEl) pointerEl.classList.remove("hovering");
               scheduleAutoFade(5500);
               resolve(getNormalizedPos());
-            }, 95);
+            }, 115);
           } else {
             if (showTyping && typingPill) typingPill.classList.add("show");
             scheduleAutoFade(5500);
@@ -1013,10 +1038,33 @@
       scheduleAutoFade(5000);
     }
 
+    function showKeyCap(label, durationMs = 720) {
+      if (!enabled || !IS_TOP_FRAME || !ensureMounted() || !keycapEl) return;
+      if (keycapTimer) {
+        clearTimeout(keycapTimer);
+        keycapTimer = null;
+      }
+      const clean = String(label || "").trim();
+      if (!clean) {
+        keycapEl.classList.remove("show");
+        return;
+      }
+      keycapEl.textContent = clean;
+      keycapEl.classList.add("show");
+      keycapTimer = setTimeout(() => {
+        keycapTimer = null;
+        if (keycapEl) keycapEl.classList.remove("show");
+      }, durationMs);
+    }
+
     function setEnabled(val) {
       enabled = val !== false;
       if (!enabled && host) {
         cancelHide();
+        if (keycapTimer) {
+          clearTimeout(keycapTimer);
+          keycapTimer = null;
+        }
         if (rafId) {
           cancelAnimationFrame(rafId);
           rafId = null;
@@ -1027,13 +1075,19 @@
         layer = null;
         pointerEl = null;
         typingPill = null;
+        keycapEl = null;
       }
     }
 
     function hideImmediate() {
       cancelHide();
+      if (keycapTimer) {
+        clearTimeout(keycapTimer);
+        keycapTimer = null;
+      }
       if (pointerEl) pointerEl.classList.remove("visible", "standby");
       if (typingPill) typingPill.classList.remove("show");
+      if (keycapEl) keycapEl.classList.remove("show");
     }
 
     function getScreenPos() {
@@ -1050,6 +1104,7 @@
       setLiveActive,
       setBubbleAnchored,
       setTyping,
+      showKeyCap,
       pulseAtCurrent,
       setEnabled,
       hideImmediate,
@@ -1076,7 +1131,13 @@
     let drawerEl = null;
     let drawerInput = null;
     let drawerSendBtn = null;
+    let dockEdgeBtn = null;
     let closeIslandBtn = null;
+    let edgeDockEl = null;
+    let edgeStripEl = null;
+    let edgeOrbEl = null;
+    let edgeDotEl = null;
+    let dockFlyerEl = null;
     let bubbleEl = null;
     let bubbleTextEl = null;
     let bubbleActionsEl = null;
@@ -1090,6 +1151,15 @@
     let drawerOpen = false;
     let drawerCloseTimer = null;
     let settingsOpen = false;
+    let manualDocked = false;
+    let autoDocked = false;
+    let visualDocked = false;
+    let dockAnimToken = 0;
+    let edgeHoverTimer = null;
+    let edgeCalmTimer = null;
+    let islandHovered = false;
+    let fsWatchTimer = null;
+    let fsPlayingSince = 0;
     let offsetX = 0;
     let topY = 4;
     let islandWidth = 300;
@@ -1379,6 +1449,141 @@
           .drawer-icon-btn:hover { background: rgba(43, 29, 20, 0.1); }
           .drawer-icon-btn.close-island:hover { background: rgba(185, 28, 28, 0.12); color: #B91C1C; }
 
+          .island-wrap.dock-hidden {
+            opacity: 0 !important;
+            pointer-events: none !important;
+            visibility: hidden;
+          }
+          .island-wrap.dock-collapsing {
+            transition: opacity 160ms ease, transform 220ms cubic-bezier(0.32, 0, 0.67, 0);
+            opacity: 0;
+            pointer-events: none !important;
+          }
+          .island-wrap.dock-expanding {
+            animation: capyPillExpand 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          }
+          @keyframes capyPillExpand {
+            0% { opacity: 0; }
+            100% { opacity: 1; }
+          }
+
+          /* Right-edge docked strip (top 30%) + wider invisible hover hitbox */
+          .dock-edge {
+            position: fixed;
+            right: 0;
+            top: 30%;
+            width: 18px;
+            height: 68px;
+            transform: translateY(-50%);
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            pointer-events: auto;
+            cursor: pointer;
+            z-index: 14;
+            padding-right: 3px;
+            box-sizing: border-box;
+          }
+          .dock-edge.hidden { display: none; }
+          .dock-strip {
+            width: 4px;
+            height: 40px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 240, 214, 0.62);
+            background: rgba(92, 62, 40, 0.78);
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+            opacity: 0.78;
+            transition: opacity 420ms ease, transform 180ms ease, box-shadow 260ms ease;
+          }
+          .dock-edge.calm .dock-strip {
+            opacity: 0.34;
+          }
+          .dock-edge.is-live .dock-strip {
+            border-color: rgba(167, 243, 208, 0.78);
+            background: rgba(16, 120, 86, 0.78);
+            animation: capyEdgeGlow 2.4s ease-in-out infinite;
+          }
+          .dock-edge.is-live.calm .dock-strip {
+            opacity: 0.56;
+          }
+          @keyframes capyEdgeGlow {
+            0%, 100% { box-shadow: 0 0 4px rgba(52, 211, 153, 0.35); }
+            50% { box-shadow: 0 0 10px rgba(52, 211, 153, 0.72); }
+          }
+          .dock-orb {
+            position: absolute;
+            right: 8px;
+            top: 50%;
+            width: 36px;
+            height: 36px;
+            padding: 0;
+            border-radius: 999px;
+            border: 2.5px solid #2B1D14;
+            background: #C68B59;
+            box-shadow: 0 4px 14px rgba(43, 29, 20, 0.38), 0 0 0 1px rgba(255, 248, 238, 0.22);
+            cursor: pointer;
+            opacity: 0;
+            transform: translateY(-50%) scale(0.45);
+            pointer-events: none;
+            transition: opacity 160ms ease, transform 200ms cubic-bezier(0.2, 0.9, 0.25, 1.15);
+            overflow: visible;
+          }
+          .dock-orb img {
+            width: 100%;
+            height: 100%;
+            border-radius: 999px;
+            object-fit: cover;
+            display: block;
+          }
+          .dock-orb:hover { filter: brightness(1.06); }
+          .dock-dot {
+            position: absolute;
+            right: -1px;
+            bottom: -1px;
+            width: 9px;
+            height: 9px;
+            border-radius: 999px;
+            border: 1.5px solid #2B1D14;
+            background: #9CA3AF;
+          }
+          .dock-dot.live { background: #34D399; }
+          .dock-dot.busy { background: #FBBF24; }
+          .dock-edge.expanded {
+            width: 52px;
+          }
+          .dock-edge.expanded .dock-strip {
+            opacity: 0;
+            transform: scaleY(0.5);
+          }
+          .dock-edge.expanded .dock-orb {
+            opacity: 1;
+            transform: translateY(-50%) scale(1);
+            pointer-events: auto;
+          }
+          .dock-flyer {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 34px;
+            height: 34px;
+            border-radius: 999px;
+            border: 2.5px solid #2B1D14;
+            background: #C68B59;
+            box-shadow: 0 6px 18px rgba(43, 29, 20, 0.35);
+            overflow: hidden;
+            pointer-events: none;
+            z-index: 16;
+            opacity: 0;
+            transform: translate(-50%, -50%) scale(0.8);
+            will-change: transform, opacity, width, height, border-radius;
+          }
+          .dock-flyer img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+          }
+
           .comic-bubble {
             pointer-events: auto;
             position: fixed;
@@ -1547,13 +1752,18 @@
               <button id="drawerSend" type="button" class="drawer-send">发送</button>
             </div>
             <div class="drawer-footer">
-              <button id="settingsBtn" type="button" class="drawer-icon-btn" aria-label="Settings">
+              <button id="settingsBtn" type="button" class="drawer-icon-btn" aria-label="Settings" title="设置">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="3"/>
                   <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
                 </svg>
               </button>
-              <button id="collapseBtn" type="button" class="drawer-icon-btn" aria-label="Collapse">
+              <button id="dockEdgeBtn" type="button" class="drawer-icon-btn" aria-label="Dock to edge" title="贴边收起">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                  <line x1="3" y1="8" x2="13" y2="8"/>
+                </svg>
+              </button>
+              <button id="collapseBtn" type="button" class="drawer-icon-btn" aria-label="Collapse" title="收起菜单">
                 <svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="2 8 8 2 14 8"/>
                 </svg>
@@ -1566,6 +1776,18 @@
               </button>
             </div>
           </div>
+        </div>
+
+        <div class="dock-edge hidden" id="edgeDock" aria-label="CapyPilot edge dock">
+          <div class="dock-strip" id="edgeStrip"></div>
+          <button type="button" class="dock-orb" id="edgeOrb" aria-label="Restore Dynamic Island">
+            <img src="${avatarUrl}" alt="CapyPilot" />
+            <span class="dock-dot" id="edgeDot"></span>
+          </button>
+        </div>
+
+        <div class="dock-flyer" id="dockFlyer" aria-hidden="true">
+          <img src="${avatarUrl}" alt="" />
         </div>
 
         <div class="comic-bubble hidden" id="comicBubble">
@@ -1601,7 +1823,13 @@
       drawerEl = shadow.getElementById("drawer");
       drawerInput = shadow.getElementById("drawerInput");
       drawerSendBtn = shadow.getElementById("drawerSend");
+      dockEdgeBtn = shadow.getElementById("dockEdgeBtn");
       closeIslandBtn = shadow.getElementById("closeIslandBtn");
+      edgeDockEl = shadow.getElementById("edgeDock");
+      edgeStripEl = shadow.getElementById("edgeStrip");
+      edgeOrbEl = shadow.getElementById("edgeOrb");
+      edgeDotEl = shadow.getElementById("edgeDot");
+      dockFlyerEl = shadow.getElementById("dockFlyer");
       bubbleEl = shadow.getElementById("comicBubble");
       bubbleTextEl = shadow.getElementById("bubbleText");
       bubbleActionsEl = shadow.getElementById("bubbleActions");
@@ -1683,9 +1911,21 @@
         if (!text) return;
         drawerInput.value = "";
         setDrawerOpen(false);
-        const res = await chrome.runtime.sendMessage({ type: "BG_ISLAND_SEND_TEXT", text }).catch(() => null);
+        const res = await chrome.runtime.sendMessage({ type: "BG_ISLAND_SEND_TEXT", text }).catch((err) => ({
+          ok: false,
+          error: (err && err.message) || String(err)
+        }));
         if (res && res.needsApiKey) {
           openSettings();
+        } else if (res && res.ok === false && res.error) {
+          update({
+            state: {
+              ...lastState,
+              liveState: "idle",
+              statusHint: "",
+              modelBubble: { text: res.error, isFinal: true, kind: "error" }
+            }
+          });
         }
       };
 
@@ -1699,6 +1939,61 @@
         }
       });
 
+      wrapEl.addEventListener("mouseenter", () => {
+        islandHovered = true;
+        fsPlayingSince = 0;
+      });
+      wrapEl.addEventListener("mouseleave", () => {
+        islandHovered = false;
+      });
+
+      if (dockEdgeBtn) {
+        dockEdgeBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setDrawerOpen(false);
+          manualDocked = true;
+          autoDocked = false;
+          fsPlayingSince = 0;
+          setDockedVisual(true, { animate: true });
+          chrome.runtime.sendMessage({ type: "BG_ISLAND_SET_DOCKED", docked: true }).catch(() => {});
+        });
+      }
+
+      if (edgeDockEl) {
+        edgeDockEl.addEventListener("mouseenter", () => {
+          if (edgeHoverTimer) {
+            clearTimeout(edgeHoverTimer);
+            edgeHoverTimer = null;
+          }
+          edgeDockEl.classList.add("expanded");
+          edgeDockEl.classList.remove("calm");
+        });
+        edgeDockEl.addEventListener("mouseleave", () => {
+          if (edgeHoverTimer) clearTimeout(edgeHoverTimer);
+          edgeHoverTimer = setTimeout(() => {
+            edgeHoverTimer = null;
+            if (edgeDockEl) {
+              edgeDockEl.classList.remove("expanded");
+              edgeDockEl.classList.add("calm");
+            }
+          }, 260);
+        });
+      }
+
+      if (edgeOrbEl) {
+        edgeOrbEl.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const wasManual = manualDocked;
+          manualDocked = false;
+          autoDocked = false;
+          fsPlayingSince = 0;
+          setDockedVisual(false, { animate: true });
+          if (wasManual) {
+            chrome.runtime.sendMessage({ type: "BG_ISLAND_SET_DOCKED", docked: false }).catch(() => {});
+          }
+        });
+      }
+
       shadow.getElementById("collapseBtn").addEventListener("click", () => setDrawerOpen(false));
       shadow.getElementById("settingsBtn").addEventListener("click", () => {
         setDrawerOpen(false);
@@ -1707,6 +2002,9 @@
       closeIslandBtn.addEventListener("click", () => {
         setDrawerOpen(false);
         closeSettingsDrawer();
+        manualDocked = false;
+        autoDocked = false;
+        setDockedVisual(false, { animate: false });
         chrome.runtime.sendMessage({ type: "BG_ISLAND_HIDE" }).catch(() => {});
       });
 
@@ -1845,7 +2143,272 @@
       }
     }
 
-    function update({ visible: nextVis, offsetX: nextOffX, topY: nextTopY, width: nextWidth, state, cursorPos, showCursor, openDrawer }) {
+    function isInFullscreenState() {
+      return Boolean(document.fullscreenElement || document.querySelector("[data-capy-fs='1']"));
+    }
+
+    function hasPlayingMainVideo() {
+      try {
+        const videos = document.querySelectorAll("video");
+        for (const v of videos) {
+          if (!v.paused && !v.ended && v.readyState >= 2) {
+            const r = v.getBoundingClientRect();
+            if (r.width >= 200 && r.height >= 120) return true;
+          }
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    function clearDockTimers() {
+      if (edgeHoverTimer) {
+        clearTimeout(edgeHoverTimer);
+        edgeHoverTimer = null;
+      }
+      if (edgeCalmTimer) {
+        clearTimeout(edgeCalmTimer);
+        edgeCalmTimer = null;
+      }
+    }
+
+    function syncEdgeDotState() {
+      if (!edgeDockEl || !edgeDotEl) return;
+      const liveState = lastState.liveState || "idle";
+      const isLive = liveState === "live";
+      const isBusy = liveState === "connecting" || liveState === "reconnecting" || liveState === "working";
+      edgeDockEl.classList.toggle("is-live", isLive);
+      edgeDotEl.className = `dock-dot ${isLive ? "live" : isBusy ? "busy" : ""}`;
+    }
+
+    function getAvatarCenter() {
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const pillW = Math.min(islandWidth, Math.round(vw * 0.92));
+      if (pillEl && !wrapEl?.classList.contains("dock-hidden")) {
+        const av = pillEl.querySelector(".avatar-wrap") || pillEl;
+        const r = av.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+      }
+      // Compute clamped saved pill avatar center when pill is currently hidden
+      const maxX = Math.max(0, Math.round(vw / 2 - pillW / 2 - 8));
+      const cx = Math.max(-maxX, Math.min(maxX, Math.round(offsetX)));
+      const clampedTop = Math.max(4, Math.min((window.innerHeight || 720) - 44, Math.round(topY)));
+      return { x: vw / 2 + cx - pillW / 2 + 19, y: clampedTop + 18 };
+    }
+
+    function getEdgeDockCenter() {
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      return { x: vw - 8, y: Math.round(vh * 0.3) };
+    }
+
+    function runOrbFlight(from, to, { durationMs = 340, morphToStrip = false, morphFromStrip = false, onDone } = {}) {
+      if (!dockFlyerEl || typeof dockFlyerEl.animate !== "function") {
+        if (onDone) onDone();
+        return;
+      }
+      const token = ++dockAnimToken;
+      const midX = (from.x + to.x) / 2;
+      const midY = (from.y + to.y) / 2 - (morphToStrip ? 18 : 12);
+      const startFrame = morphFromStrip
+        ? {
+            transform: `translate(${from.x}px, ${from.y}px) translate(-50%, -50%) scale(0.35, 1.1)`,
+            opacity: 0.9
+          }
+        : {
+            transform: `translate(${from.x}px, ${from.y}px) translate(-50%, -50%) scale(1)`,
+            opacity: 1
+          };
+      const midFrame = {
+        transform: `translate(${midX}px, ${midY}px) translate(-50%, -50%) scale(0.95)`,
+        opacity: 1
+      };
+      const endFrame = morphToStrip
+        ? {
+            transform: `translate(${to.x}px, ${to.y}px) translate(-50%, -50%) scale(0.28, 1.08)`,
+            opacity: 0.85
+          }
+        : {
+            transform: `translate(${to.x}px, ${to.y}px) translate(-50%, -50%) scale(1)`,
+            opacity: 1
+          };
+      dockFlyerEl.style.opacity = "1";
+      const anim = dockFlyerEl.animate([startFrame, midFrame, endFrame], {
+        duration: durationMs,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "forwards"
+      });
+      const finish = () => {
+        if (token !== dockAnimToken) return;
+        dockFlyerEl.style.opacity = "0";
+        try {
+          anim.cancel();
+        } catch (_) {}
+        if (onDone) onDone();
+      };
+      anim.onfinish = finish;
+      setTimeout(finish, durationMs + 60);
+    }
+
+    function setDockedVisual(nextDocked, { animate = true } = {}) {
+      const target = Boolean(nextDocked);
+      if (!ensureMounted()) {
+        visualDocked = target;
+        return;
+      }
+      if (target === visualDocked && !animate) {
+        if (target) {
+          wrapEl.classList.add("dock-hidden");
+          edgeDockEl?.classList.remove("hidden");
+        } else {
+          wrapEl.classList.remove("dock-hidden", "dock-collapsing");
+          edgeDockEl?.classList.add("hidden");
+          edgeDockEl?.classList.remove("expanded");
+        }
+        syncEdgeDotState();
+        return;
+      }
+      visualDocked = target;
+      clearDockTimers();
+      dockAnimToken += 1;
+
+      if (target) {
+        // Stage 1: collapse pill inward -> Stage 2: arc orb to right edge (30%) -> calm strip
+        setDrawerOpen(false);
+        const start = getAvatarCenter();
+        const end = getEdgeDockCenter();
+        syncEdgeDotState();
+        if (!animate) {
+          wrapEl.classList.remove("dock-collapsing", "dock-expanding");
+          wrapEl.classList.add("dock-hidden");
+          edgeDockEl?.classList.remove("hidden", "expanded");
+          edgeDockEl?.classList.add("calm");
+          return;
+        }
+        wrapEl.classList.remove("dock-expanding");
+        wrapEl.classList.add("dock-collapsing");
+        edgeDockEl?.classList.add("hidden");
+        edgeDockEl?.classList.remove("expanded", "calm");
+        setTimeout(() => {
+          if (!visualDocked) return;
+          wrapEl.classList.add("dock-hidden");
+          wrapEl.classList.remove("dock-collapsing");
+        }, 180);
+        runOrbFlight(start, end, {
+          durationMs: 360,
+          morphToStrip: true,
+          onDone: () => {
+            if (!visualDocked) return;
+            edgeDockEl?.classList.remove("hidden", "expanded");
+            edgeDockEl?.classList.remove("calm");
+            // Gently dim into calm strip after ~1s (live mode keeps subtle emerald glow)
+            edgeCalmTimer = setTimeout(() => {
+              edgeCalmTimer = null;
+              if (visualDocked && edgeDockEl && !edgeDockEl.classList.contains("expanded")) {
+                edgeDockEl.classList.add("calm");
+              }
+            }, 950);
+          }
+        });
+      } else {
+        // Restore: glide orb back to clamped saved pill position -> expand pill only (no drawer!)
+        applyWidth();
+        applyPosition();
+        const start = getEdgeDockCenter();
+        const end = getAvatarCenter();
+        edgeDockEl?.classList.add("hidden");
+        edgeDockEl?.classList.remove("expanded", "calm");
+        if (!animate) {
+          wrapEl.classList.remove("dock-hidden", "dock-collapsing", "dock-expanding");
+          return;
+        }
+        wrapEl.classList.add("dock-hidden");
+        runOrbFlight(start, end, {
+          durationMs: 320,
+          morphFromStrip: true,
+          onDone: () => {
+            if (visualDocked) return;
+            applyPosition();
+            wrapEl.classList.remove("dock-hidden", "dock-collapsing");
+            wrapEl.classList.add("dock-expanding");
+            setTimeout(() => {
+              if (wrapEl) wrapEl.classList.remove("dock-expanding");
+            }, 240);
+          }
+        });
+      }
+    }
+
+    function evaluateFullscreenAutoDock() {
+      if (!visible || !host || !host.isConnected) {
+        fsPlayingSince = 0;
+        return;
+      }
+      const hasBubble = Boolean(lastState.modelBubble && lastState.modelBubble.text);
+      // Never hide important confirm / error / reply bubbles behind the edge dock
+      if (hasBubble) {
+        fsPlayingSince = 0;
+        if (visualDocked) {
+          autoDocked = false;
+          setDockedVisual(false, { animate: true });
+        }
+        return;
+      }
+      if (manualDocked) {
+        fsPlayingSince = 0;
+        if (!visualDocked) setDockedVisual(true, { animate: false });
+        return;
+      }
+      const inFs = isInFullscreenState();
+      if (!inFs) {
+        fsPlayingSince = 0;
+        if (autoDocked) {
+          autoDocked = false;
+          setDockedVisual(false, { animate: true });
+        }
+        return;
+      }
+      // 4 protection guards: hovering island, drawer open, settings open, or video paused
+      if (islandHovered || drawerOpen || settingsOpen || !hasPlayingMainVideo()) {
+        fsPlayingSince = 0;
+        return;
+      }
+      if (!fsPlayingSince) {
+        fsPlayingSince = Date.now();
+        return;
+      }
+      if (!autoDocked && Date.now() - fsPlayingSince >= 2500) {
+        autoDocked = true;
+        setDockedVisual(true, { animate: true });
+      }
+    }
+
+    function ensureFsWatcher() {
+      if (fsWatchTimer) return;
+      fsWatchTimer = setInterval(evaluateFullscreenAutoDock, 450);
+    }
+
+    function stopFsWatcher() {
+      if (fsWatchTimer) {
+        clearInterval(fsWatchTimer);
+        fsWatchTimer = null;
+      }
+      fsPlayingSince = 0;
+    }
+
+    function onFullscreenChanged() {
+      if (!visible) return;
+      if (!isInFullscreenState() && autoDocked && !manualDocked) {
+        autoDocked = false;
+        fsPlayingSince = 0;
+        setDockedVisual(false, { animate: true });
+      } else {
+        evaluateFullscreenAutoDock();
+      }
+    }
+
+    function update({ visible: nextVis, offsetX: nextOffX, topY: nextTopY, width: nextWidth, docked: nextDocked, state, cursorPos, showCursor, openDrawer }) {
       if (!IS_TOP_FRAME) return;
       if (typeof showCursor === "boolean") CapyCursor.setEnabled(showCursor);
       if (typeof nextVis === "boolean") visible = nextVis;
@@ -1855,9 +2418,26 @@
       if (state && typeof state === "object") {
         lastState = { ...lastState, ...state };
       }
+      const hadManualDocked = manualDocked;
+      if (typeof nextDocked === "boolean") {
+        manualDocked = nextDocked;
+        if (manualDocked) autoDocked = false;
+      }
 
       if (!visible) {
-        if (wrapEl) wrapEl.classList.add("hidden");
+        stopFsWatcher();
+        clearDockTimers();
+        manualDocked = false;
+        autoDocked = false;
+        visualDocked = false;
+        if (wrapEl) {
+          wrapEl.classList.add("hidden");
+          wrapEl.classList.remove("dock-hidden", "dock-collapsing", "dock-expanding");
+        }
+        if (edgeDockEl) {
+          edgeDockEl.classList.add("hidden");
+          edgeDockEl.classList.remove("expanded", "calm");
+        }
         if (drawerEl) {
           drawerEl.classList.add("hidden");
           drawerEl.classList.remove("closing");
@@ -1876,7 +2456,28 @@
       wrapEl.classList.remove("hidden");
       applyWidth();
       applyPosition();
+      ensureFsWatcher();
+      syncEdgeDotState();
+
+      const hasBubble = Boolean(lastState.modelBubble && lastState.modelBubble.text);
+      if (typeof nextDocked === "boolean" && nextDocked !== hadManualDocked) {
+        if (nextDocked && !hasBubble) {
+          setDockedVisual(true, { animate: true });
+        } else if (!nextDocked && !autoDocked) {
+          setDockedVisual(false, { animate: true });
+        }
+      } else if (manualDocked && !visualDocked && !hasBubble) {
+        setDockedVisual(true, { animate: false });
+      } else if (hasBubble && visualDocked) {
+        autoDocked = false;
+        setDockedVisual(false, { animate: true });
+      }
       if (openDrawer && !drawerOpen) {
+        if (visualDocked) {
+          manualDocked = false;
+          autoDocked = false;
+          setDockedVisual(false, { animate: true });
+        }
         setDrawerOpen(true);
       }
 
@@ -1893,17 +2494,19 @@
         liveState === "live" ? "live" : isRunning ? "busy" : ""
       }`;
 
-      // Inline speech text directly inside the Dynamic Island pill
+      // Inline text inside the Dynamic Island pill (show live progress while working/connecting)
       const displayText =
-        lastState.userText ||
-        lastState.statusHint ||
-        (liveState === "live"
-          ? "CapyPilot"
-          : liveState === "idle"
-            ? isEn
-              ? "Paused"
-              : "已暂停"
-            : "CapyPilot");
+        liveState === "working" || liveState === "connecting" || liveState === "reconnecting"
+          ? lastState.statusHint || lastState.userText || "CapyPilot"
+          : lastState.userText ||
+            lastState.statusHint ||
+            (liveState === "live"
+              ? "CapyPilot"
+              : liveState === "idle"
+                ? isEn
+                  ? "Paused"
+                  : "已暂停"
+                : "CapyPilot");
       speechTextEl.textContent = displayText;
 
       // Update wave bars smoothly from audio level
@@ -1923,7 +2526,12 @@
       // Bilingual drawer placeholders & tooltips
       drawerInput.placeholder = isEn ? "Type a command…" : "输入指令…";
       drawerSendBtn.textContent = isEn ? "Send" : "发送";
+      if (dockEdgeBtn) dockEdgeBtn.title = isEn ? "Dock to edge" : "贴边收起";
       if (closeIslandBtn) closeIslandBtn.title = isEn ? "Hide Dynamic Island" : "关闭灵动岛";
+      const settingsBtnEl = shadow.getElementById("settingsBtn");
+      if (settingsBtnEl) settingsBtnEl.title = isEn ? "Settings" : "设置";
+      const collapseBtnEl = shadow.getElementById("collapseBtn");
+      if (collapseBtnEl) collapseBtnEl.title = isEn ? "Collapse" : "收起菜单";
 
       // Cursor-anchored semi-transparent comic speech bubble (ONLY on questions / confirmations / errors)
       const mb = lastState.modelBubble;
@@ -1949,11 +2557,12 @@
       }
     }
 
-    return { update, openSettings, closeSettingsDrawer };
+    return { update, openSettings, closeSettingsDrawer, onFullscreenChanged };
   })();
 
   // Hydrate Dynamic Island state automatically on every webpage load
   if (IS_TOP_FRAME) {
+    document.addEventListener("fullscreenchange", () => CapyIsland.onFullscreenChanged());
     chrome.runtime
       ?.sendMessage?.({ type: "BG_ISLAND_GET_STATE" })
       ?.then?.((res) => {
@@ -1963,6 +2572,7 @@
             offsetX: res.offsetX,
             topY: res.topY,
             width: res.width,
+            docked: res.docked,
             state: res.state,
             cursorPos: res.cursorPos,
             showCursor: res.showCursor
@@ -2409,6 +3019,220 @@
     el.dispatchEvent(new Evt("change", { bubbles: true }));
   }
 
+  async function typeTextHumanized(el, value) {
+    const text = String(value ?? "");
+    const win = getElWindow(el);
+    el.focus();
+    const proto =
+      el.tagName === "TEXTAREA"
+        ? win.HTMLTextAreaElement.prototype
+        : win.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    const Evt = win.Event || Event;
+    const KeyEvt = win.KeyboardEvent || KeyboardEvent;
+
+    const writeVal = (next) => {
+      if (setter) setter.call(el, next);
+      else el.value = next;
+    };
+
+    const chars = Array.from(text);
+    if (chars.length === 0) {
+      writeVal("");
+      el.dispatchEvent(new Evt("input", { bubbles: true }));
+      el.dispatchEvent(new Evt("change", { bubbles: true }));
+      return;
+    }
+
+    // Short/medium inputs type character-by-character; longer text chunks slightly faster
+    const chunkSize = chars.length > 64 ? 4 : chars.length > 28 ? 2 : 1;
+    const maxTotalMs = 1350;
+    const steps = Math.max(1, Math.ceil(chars.length / chunkSize));
+    const baseDelay = Math.max(16, Math.min(54, Math.round(maxTotalMs / steps)));
+
+    let acc = "";
+    for (let i = 0; i < chars.length; i += chunkSize) {
+      const piece = chars.slice(i, i + chunkSize).join("");
+      acc += piece;
+      const lastChar = piece.slice(-1);
+      try {
+        el.dispatchEvent(new KeyEvt("keydown", { key: lastChar, bubbles: true, cancelable: true }));
+      } catch (_) {}
+      writeVal(acc);
+      el.dispatchEvent(new Evt("input", { bubbles: true }));
+      try {
+        el.dispatchEvent(new KeyEvt("keyup", { key: lastChar, bubbles: true, cancelable: true }));
+      } catch (_) {}
+      const jitter = Math.round((Math.random() - 0.35) * 18);
+      await new Promise((r) => setTimeout(r, Math.max(14, baseDelay + jitter)));
+    }
+    el.dispatchEvent(new Evt("change", { bubbles: true }));
+  }
+
+  let capyFsEscBound = false;
+
+  function ensureCapyFullscreenStyle() {
+    if (document.getElementById("capy-pilot-fullscreen-style")) return;
+    const style = document.createElement("style");
+    style.id = "capy-pilot-fullscreen-style";
+    style.textContent = `
+      html.capy-pilot-fs-lock, body.capy-pilot-fs-lock {
+        overflow: hidden !important;
+      }
+      [data-capy-fs="1"] {
+        position: fixed !important;
+        inset: 0 !important;
+        top: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        max-width: none !important;
+        max-height: none !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border-radius: 0 !important;
+        background: #000 !important;
+        z-index: 2147483640 !important;
+      }
+      [data-capy-fs="1"] video {
+        width: 100% !important;
+        height: 100% !important;
+        max-width: 100% !important;
+        max-height: 100% !important;
+        object-fit: contain !important;
+        left: 0 !important;
+        top: 0 !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function isCapyFullscreenActive() {
+    return Boolean(document.fullscreenElement || document.querySelector("[data-capy-fs='1']"));
+  }
+
+  function getFullscreenIntentMeta(el, label = "") {
+    if (!el || el.nodeType !== 1) return { isFullscreen: false, isExit: false };
+    const attrs = [
+      label,
+      el.getAttribute("aria-label") || "",
+      el.getAttribute("title") || "",
+      el.getAttribute("data-title-no-tooltip") || "",
+      typeof el.className === "string" ? el.className : "",
+      el.id || ""
+    ]
+      .join(" ")
+      .toLowerCase();
+    const isExit = /退出全屏|exit\s*full\s*screen|leave\s*full\s*screen/.test(attrs);
+    const isFullscreen =
+      isExit ||
+      /全屏|full\s*screen|ytp-fullscreen-button|bpx-player-ctrl-full|squirtle-video-fullscreen|vjs-fullscreen-control/.test(
+        attrs
+      );
+    return { isFullscreen, isExit };
+  }
+
+  function findMainVideoContainer() {
+    // Prefer known major player containers first so controls stay visible in viewport-fill mode
+    const preferred = [
+      "#movie_player",
+      ".html5-video-player",
+      ".bpx-player-container",
+      ".bpx-player-video-area",
+      ".plyr",
+      ".video-js"
+    ];
+    for (const sel of preferred) {
+      const node = document.querySelector(sel);
+      if (node && isElementVisible(node) && node.querySelector("video")) {
+        return node;
+      }
+    }
+    const videos = Array.from(document.querySelectorAll("video")).filter((v) => {
+      const r = v.getBoundingClientRect();
+      return r.width >= 160 && r.height >= 90;
+    });
+    if (videos.length === 0) return null;
+    videos.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return rb.width * rb.height - ra.width * ra.height;
+    });
+    const mainVideo = videos[0];
+    return (
+      mainVideo.closest("[class*='player'], [id*='player'], [class*='video-container']") ||
+      mainVideo.parentElement ||
+      mainVideo
+    );
+  }
+
+  async function requestWindowFullscreen(fullscreen) {
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: "BG_SET_WINDOW_FULLSCREEN",
+        fullscreen: Boolean(fullscreen)
+      });
+      return Boolean(res && res.ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function exitViewportFullscreen({ restoreWindow = true } = {}) {
+    document.querySelectorAll("[data-capy-fs='1']").forEach((node) => {
+      node.removeAttribute("data-capy-fs");
+    });
+    document.documentElement?.classList.remove("capy-pilot-fs-lock");
+    document.body?.classList.remove("capy-pilot-fs-lock");
+    window.dispatchEvent(new Event("resize"));
+    CapyIsland.onFullscreenChanged();
+    if (restoreWindow) {
+      await requestWindowFullscreen(false);
+    }
+  }
+
+  function bindCapyFullscreenEscape() {
+    if (capyFsEscBound || !IS_TOP_FRAME) return;
+    capyFsEscBound = true;
+    document.addEventListener(
+      "keydown",
+      (ev) => {
+        if (ev.key === "Escape" && document.querySelector("[data-capy-fs='1']")) {
+          exitViewportFullscreen({ restoreWindow: true }).catch(() => {});
+        }
+      },
+      true
+    );
+  }
+
+  async function applyOptionAFullscreen({ wantExit = false } = {}) {
+    if (!IS_TOP_FRAME) return { ok: false, mode: "none" };
+    if (wantExit) {
+      await exitViewportFullscreen({ restoreWindow: true });
+      return { ok: true, mode: "exit" };
+    }
+    const container = findMainVideoContainer();
+    if (!container) {
+      return { ok: false, mode: "no_video" };
+    }
+    ensureCapyFullscreenStyle();
+    document.querySelectorAll("[data-capy-fs='1']").forEach((n) => n.removeAttribute("data-capy-fs"));
+    container.setAttribute("data-capy-fs", "1");
+    document.documentElement?.classList.add("capy-pilot-fs-lock");
+    document.body?.classList.add("capy-pilot-fs-lock");
+    bindCapyFullscreenEscape();
+    const winFsOk = await requestWindowFullscreen(true);
+    window.dispatchEvent(new Event("resize"));
+    CapyIsland.onFullscreenChanged();
+    await new Promise((r) => setTimeout(r, 90));
+    const active = Boolean(document.fullscreenElement || container.getAttribute("data-capy-fs") === "1");
+    return { ok: active, mode: winFsOk ? "viewport_window" : "viewport_fill" };
+  }
+
   let activeLang = "zh";
 
   function isLikelySearchInput(el) {
@@ -2518,11 +3342,54 @@
       const target = document.activeElement || document.body;
       const win = getElWindow(target);
       const KeyEvt = win.KeyboardEvent || KeyboardEvent;
+      CapyCursor.showKeyCap(key === " " ? "Space" : key, 720);
+      if (key === "Escape" && document.querySelector("[data-capy-fs='1']")) {
+        await exitViewportFullscreen({ restoreWindow: true });
+        return {
+          executed: true,
+          fullscreen: false,
+          cursorPos: CapyCursor.getNormalizedPos(),
+          summary: isEn ? "Exited fullscreen" : "已退出全屏"
+        };
+      }
       target.dispatchEvent(new KeyEvt("keydown", { key, bubbles: true, cancelable: true }));
       target.dispatchEvent(new KeyEvt("keypress", { key, bubbles: true, cancelable: true }));
       target.dispatchEvent(new KeyEvt("keyup", { key, bubbles: true, cancelable: true }));
       if (key === "Enter" && target.form) {
         target.form.requestSubmit?.();
+      }
+      if (/^f$/i.test(key) && findMainVideoContainer()) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (!document.fullscreenElement) {
+          const wantExit = Boolean(document.querySelector("[data-capy-fs='1']"));
+          const fsRes = await applyOptionAFullscreen({ wantExit });
+          if (!fsRes.ok) {
+            return {
+              executed: false,
+              fullscreen: false,
+              cursorPos: CapyCursor.getNormalizedPos(),
+              error: isEn ? "Fullscreen failed on this page" : "当前页面未能进入全屏"
+            };
+          }
+          return {
+            executed: true,
+            fullscreen: !wantExit,
+            cursorPos: CapyCursor.getNormalizedPos(),
+            summary: wantExit
+              ? isEn
+                ? "Exited fullscreen"
+                : "已退出全屏"
+              : isEn
+                ? "Entered fullscreen mode"
+                : "已进入全屏观看模式"
+          };
+        }
+        return {
+          executed: true,
+          fullscreen: true,
+          cursorPos: CapyCursor.getNormalizedPos(),
+          summary: isEn ? "Entered fullscreen mode" : "已进入全屏观看模式"
+        };
       }
       const settle = await waitForPageSettle(beforeUrl, 2000, 350);
       return {
@@ -2670,6 +3537,44 @@
       showPointHighlight(targetX, targetY, isEn ? `Click (${clampedX},${clampedY})` : `坐标点击 (${clampedX},${clampedY})`);
       const cursorPos = await CapyCursor.moveTo(targetX, targetY, { startCursor, clickEffect: true });
       dispatchPointerSequence(clickable, "click", { x: targetLocalX, y: targetLocalY });
+      const fsIntent = getFullscreenIntentMeta(clickable, label);
+      if (fsIntent.isFullscreen) {
+        await new Promise((r) => setTimeout(r, 120));
+        scheduleOverlayAutoHide(180);
+        if (fsIntent.isExit) {
+          if (isCapyFullscreenActive()) {
+            await applyOptionAFullscreen({ wantExit: true });
+          }
+          return {
+            executed: true,
+            fullscreen: false,
+            cursorPos,
+            targetLabel: label,
+            summary: isEn ? "Exited fullscreen" : "已退出全屏"
+          };
+        }
+        if (!document.fullscreenElement) {
+          const fsRes = await applyOptionAFullscreen({ wantExit: false });
+          if (!fsRes.ok) {
+            return {
+              executed: false,
+              fullscreen: false,
+              cursorPos,
+              targetLabel: label,
+              error: isEn
+                ? "Browser blocked native fullscreen and no video container was found"
+                : "浏览器拦截了原生全屏，且未检测到可全屏的视频"
+            };
+          }
+        }
+        return {
+          executed: true,
+          fullscreen: true,
+          cursorPos,
+          targetLabel: label,
+          summary: isEn ? "Entered fullscreen mode" : "已进入全屏观看模式"
+        };
+      }
       const settle = await waitForPageSettle(beforeUrl, 2400, 380, clickable.ownerDocument);
       scheduleOverlayAutoHide(380);
       const blockerAfter = IS_TOP_FRAME ? detectPageBlockers([], null).loginBlocker : null;
@@ -2817,8 +3722,10 @@
 
     if (type === "type") {
       const text = String(action.value ?? "");
-      setNativeInputValue(el, text);
+      await typeTextHumanized(el, text);
       if (action.submit) {
+        await new Promise((r) => setTimeout(r, 170));
+        CapyCursor.showKeyCap("Enter", 650);
         const win = getElWindow(el);
         const KeyEvt = win.KeyboardEvent || KeyboardEvent;
         el.dispatchEvent(new KeyEvt("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
@@ -2851,6 +3758,44 @@
 
     if (type === "click") {
       dispatchPointerSequence(el, "click");
+      const fsIntent = getFullscreenIntentMeta(el, label);
+      if (fsIntent.isFullscreen) {
+        await new Promise((r) => setTimeout(r, 120));
+        scheduleOverlayAutoHide(180);
+        if (fsIntent.isExit) {
+          if (isCapyFullscreenActive()) {
+            await applyOptionAFullscreen({ wantExit: true });
+          }
+          return {
+            executed: true,
+            fullscreen: false,
+            cursorPos,
+            targetLabel: label,
+            summary: isEn ? "Exited fullscreen" : "已退出全屏"
+          };
+        }
+        if (!document.fullscreenElement) {
+          const fsRes = await applyOptionAFullscreen({ wantExit: false });
+          if (!fsRes.ok) {
+            return {
+              executed: false,
+              fullscreen: false,
+              cursorPos,
+              targetLabel: label,
+              error: isEn
+                ? "Browser blocked native fullscreen and no video container was found"
+                : "浏览器拦截了原生全屏，且未检测到可全屏的视频"
+            };
+          }
+        }
+        return {
+          executed: true,
+          fullscreen: true,
+          cursorPos,
+          targetLabel: label,
+          summary: isEn ? "Entered fullscreen mode" : "已进入全屏观看模式"
+        };
+      }
       scheduleOverlayAutoHide(180);
       const settle = await waitForPageSettle(beforeUrl, 2400, 380, el.ownerDocument);
       const blockerAfter = IS_TOP_FRAME ? detectPageBlockers([], null).loginBlocker : null;
@@ -3032,6 +3977,7 @@
         offsetX: msg.offsetX,
         topY: msg.topY,
         width: msg.width,
+        docked: msg.docked,
         state: msg.state,
         cursorPos: msg.cursorPos,
         showCursor: msg.showCursor,

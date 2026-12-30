@@ -380,8 +380,8 @@ async function callOpenAICompatible({
   const isReasoningModel = /^(deepseek-reasoner|o1|o3|o4|kimi-k2\.5)/i.test(resolvedModel);
 
   const schemaHint = isEn
-    ? `\n\nReturn ONLY a strict JSON object with fields: thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason}).`
-    : `\n\n请严格仅返回 JSON 对象，字段必须包含：thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason})。`;
+    ? `\n\nReturn ONLY a strict JSON object with fields: thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason}).\nRules: If actions is non-empty, status MUST be "continue" (never "done"). Allowed action types: navigate, new_tab, switch_tab, close_tab, read_tabs, click, click_xy, hover, type, select_option, scroll, press_key, wait. When opening a different website, use type="new_tab" with a full https:// URL in value.`
+    : `\n\n请严格仅返回 JSON 对象，字段必须包含：thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason})。\n规则：只要 actions 不为空，status 必须填 "continue"（严禁填 "done"）。可用 action type：navigate, new_tab, switch_tab, close_tab, read_tabs, click, click_xy, hover, type, select_option, scroll, press_key, wait。打开不同网站时优先用 type="new_tab" 且 value 填完整 https:// 网址。`;
 
   const doRequest = async ({ includeImage, includeJsonFormat, includeTemp }) => {
     const userContent =

@@ -544,7 +544,9 @@ export class CapyPilotAgentEngine {
           actionCount: (plan.actions || []).length
         });
 
-        if (plan.status === "done") {
+        const pendingDone = plan.status === "done";
+        const planActions = Array.isArray(plan.actions) ? plan.actions.slice(0, 3) : [];
+        if (pendingDone && planActions.length === 0) {
           await this.bridge.clearOverlay?.().catch?.(() => {});
           // Auto-learn successful path into Site Memory!
           if (this.memoryStore && recordedSteps.length > 0 && activeGoal) {
@@ -602,7 +604,7 @@ export class CapyPilotAgentEngine {
           continue;
         }
 
-        const actions = Array.isArray(plan.actions) ? plan.actions.slice(0, 3) : [];
+        const actions = planActions;
         if (actions.length === 0) {
           this.emit("status", {
             state: "waiting_user",
@@ -614,6 +616,7 @@ export class CapyPilotAgentEngine {
         }
 
         // Execute speculative batch locally without extra model round-trips
+        let allActionsSucceeded = true;
         for (let i = 0; i < actions.length; i++) {
           if (this.stopRequested) break;
           if (this.voicePausePromise) {
@@ -628,6 +631,7 @@ export class CapyPilotAgentEngine {
                 ? `Skipped ${actions.length - i} queued action(s) to re-read page for your new instruction`
                 : `已跳过剩余 ${actions.length - i} 个预定动作，按你的新指令重新观察页面`
             });
+            allActionsSucceeded = false;
             break;
           }
 
@@ -637,18 +641,19 @@ export class CapyPilotAgentEngine {
           let execResult;
           let extraHistoryNote = "";
           if (action.type === "navigate" || action.type === "new_tab") {
-            const openInNewTab = action.type === "new_tab";
+            const openInNewTab = action.type === "new_tab" ? true : null;
             const navRes = await this.bridge.navigate(action.value, { newTab: openInNewTab });
             if (navRes && navRes.ok) {
+              const actuallyNewTab = Boolean(navRes.openedNewTab);
               currentTabId = (navRes.tab && navRes.tab.id) || currentTabId;
               lastPageUrl = action.value;
               execResult = {
                 executed: true,
                 urlChanged: true,
                 domChanged: true,
-                switchedToNewTab: openInNewTab,
+                switchedToNewTab: actuallyNewTab,
                 newUrl: action.value,
-                summary: openInNewTab
+                summary: actuallyNewTab
                   ? isEn
                     ? `Opened ${action.value} in a new tab`
                     : `已在新标签页打开 ${action.value}`
@@ -839,6 +844,7 @@ export class CapyPilotAgentEngine {
           }
 
           if (!check.met) {
+            allActionsSucceeded = false;
             this.metrics.corrections += 1;
             if (visionMode === "auto") {
               requestVisionNext = true;
@@ -852,6 +858,34 @@ export class CapyPilotAgentEngine {
           if (execResult.urlChanged || execResult.switchedToNewTab || execResult.breakBatch) {
             break;
           }
+        }
+
+        if (pendingDone && allActionsSucceeded && !this.stopRequested) {
+          await this.bridge.clearOverlay?.().catch?.(() => {});
+          if (this.memoryStore && recordedSteps.length > 0 && activeGoal) {
+            const saved = await this.memoryStore
+              .recordSuccessfulRun({
+                startUrl: firstPageUrl || lastPageUrl,
+                finalUrl: lastPageUrl,
+                goal: activeGoal,
+                steps: recordedSteps
+              })
+              .catch(() => null);
+            if (saved) {
+              this.emit("memory_saved", saved);
+            }
+          }
+          const usedReadTabs = recordedSteps.some((s) => s.type === "read_tabs");
+          const speakReply =
+            typeof plan.speak_reply === "boolean"
+              ? plan.speak_reply
+              : recordedSteps.length === 0 || usedReadTabs;
+          this.emit("status", {
+            state: "done",
+            speakReply,
+            message: plan.message || (isEn ? "Task completed!" : "任务已完成！")
+          });
+          return;
         }
       }
 

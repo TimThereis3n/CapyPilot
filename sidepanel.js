@@ -7,7 +7,12 @@ import { SiteMemoryStore } from "./site-memory.js";
 import { VoiceController } from "./voice-controller.js";
 import { TtsPlayer, createGeminiDesignedVoice } from "./tts-controller.js";
 import { GeminiLiveSession, LiveVoicePreviewer, playBubblePop } from "./live-session.js";
-import { QwenRealtimeSession, QwenVoicePreviewer, QWEN_LIVE_VOICES } from "./qwen-realtime-session.js";
+import {
+  QwenRealtimeSession,
+  QwenVoicePreviewer,
+  QWEN_LIVE_VOICES,
+  getQwenLiveVoicesForModel
+} from "./qwen-realtime-session.js";
 import { resolveLang, t, applyStaticI18n } from "./i18n.js";
 
 const GEMINI_LIVE_VOICES = ["Fola", "Kore", "Aoede", "Leda", "Zephyr", "Puck", "Fenrir"];
@@ -146,6 +151,18 @@ const memoryStore = new SiteMemoryStore();
 const ttsPlayer = new TtsPlayer();
 const livePreviewer = new LiveVoicePreviewer();
 const qwenPreviewer = new QwenVoicePreviewer();
+let livePreviewSeq = 0;
+
+function stopLiveVoicePreview({ clearStatus = false } = {}) {
+  livePreviewSeq += 1;
+  livePreviewer.stop();
+  qwenPreviewer.stop();
+  if (previewLiveVoiceBtn) previewLiveVoiceBtn.disabled = false;
+  if (clearStatus && liveVoiceStatus) {
+    liveVoiceStatus.className = "vd-status";
+    liveVoiceStatus.textContent = "";
+  }
+}
 
 function getActiveLiveVoiceName(cfg = currentConfig) {
   if (cfg && cfg.provider === "qwen") {
@@ -219,8 +236,13 @@ const browserBridge = {
   getSnapshot(tabId) {
     return chrome.runtime.sendMessage({ type: "BG_GET_SNAPSHOT", tabId, lang: activeLang });
   },
-  navigate(url, { newTab = false } = {}) {
-    return chrome.runtime.sendMessage({ type: "BG_NAVIGATE", url, newTab: Boolean(newTab), lang: activeLang });
+  navigate(url, { newTab = null } = {}) {
+    return chrome.runtime.sendMessage({
+      type: "BG_NAVIGATE",
+      url,
+      newTab: typeof newTab === "boolean" ? newTab : null,
+      lang: activeLang
+    });
   },
   executeAction(tabId, action, safeMode) {
     return chrome.runtime.sendMessage({ type: "BG_EXECUTE_ACTION", tabId, action, safeMode, lang: activeLang });
@@ -867,8 +889,7 @@ async function renderLibrary() {
 }
 
 function closeSheets() {
-  livePreviewer.stop();
-  qwenPreviewer.stop();
+  stopLiveVoicePreview();
   libraryPanel.classList.add("hidden");
   settingsPanel.classList.add("hidden");
   libraryToggleBtn.classList.remove("active");
@@ -951,7 +972,8 @@ let activeProviderDraft = "gemini";
 function populateLiveVoiceSelect(provider, preferredVoice = "") {
   if (!liveVoiceSelect) return;
   const isQwen = provider === "qwen";
-  const voices = isQwen ? QWEN_LIVE_VOICES : GEMINI_LIVE_VOICES;
+  const qwenModel = qwenRealtimeModelSelect?.value || currentConfig.qwenRealtimeModel || "qwen3.8-omni-flash-realtime";
+  const voices = isQwen ? getQwenLiveVoicesForModel(qwenModel) : GEMINI_LIVE_VOICES;
   const fallback = isQwen ? "Tina" : "Fola";
   liveVoiceSelect.innerHTML = voices.map((v) => `<option value="${v}">${v}</option>`).join("");
   liveVoiceSelect.value = voices.includes(preferredVoice) ? preferredVoice : fallback;
@@ -1297,8 +1319,7 @@ liveCallBtn.addEventListener("click", async () => {
   if (engine.running) engine.stop();
   voice.stop();
   ttsPlayer.stop();
-  livePreviewer.stop();
-  qwenPreviewer.stop();
+  stopLiveVoicePreview();
   try {
     await liveSession.start(getRuntimeConfig());
   } catch (err) {
@@ -1322,7 +1343,24 @@ liveHangupBtn.addEventListener("click", () => {
   liveSession.stop(tr("status_hangup"));
 });
 
-providerSelect.addEventListener("change", () => syncProviderUI({ fromChange: true }));
+providerSelect.addEventListener("change", () => {
+  ttsPlayer.stop();
+  stopLiveVoicePreview({ clearStatus: true });
+  syncProviderUI({ fromChange: true });
+});
+if (qwenRealtimeModelSelect) {
+  qwenRealtimeModelSelect.addEventListener("change", () => {
+    if (providerSelect.value !== "qwen") return;
+    stopLiveVoicePreview({ clearStatus: true });
+    populateLiveVoiceSelect("qwen", liveVoiceSelect?.value || currentConfig.qwenLiveVoice || "Tina");
+  });
+}
+if (liveVoiceSelect) {
+  liveVoiceSelect.addEventListener("change", () => {
+    ttsPlayer.stop();
+    stopLiveVoicePreview({ clearStatus: true });
+  });
+}
 if (qwenRegionSelect) {
   qwenRegionSelect.addEventListener("change", () => {
     if (providerSelect.value !== "qwen") return;
@@ -1346,14 +1384,14 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
   const isQwen = draft.provider === "qwen";
   const voiceName = isQwen ? draft.qwenLiveVoice || "Tina" : draft.liveVoice || "Fola";
   ttsPlayer.stop();
-  livePreviewer.stop();
-  qwenPreviewer.stop();
+  stopLiveVoicePreview();
+  const seq = livePreviewSeq;
   liveVoiceStatus.className = "vd-status";
   liveVoiceStatus.textContent = tr("preview_loading", { voice: voiceName });
   previewLiveVoiceBtn.disabled = true;
   try {
     if (isQwen) {
-      await qwenPreviewer.preview({
+      const result = await qwenPreviewer.preview({
         apiKey: draft.apiKey,
         workspaceId: draft.qwenWorkspaceId,
         region: draft.qwenRegion,
@@ -1362,9 +1400,11 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
         voiceName,
         lang: activeLang,
         onStatus: (msg) => {
+          if (seq !== livePreviewSeq) return;
           liveVoiceStatus.textContent = msg;
         }
       });
+      if (seq !== livePreviewSeq || (result && result.cancelled)) return;
       liveVoiceStatus.textContent = tr("preview_playing", { voice: voiceName });
       return;
     }
@@ -1387,25 +1427,32 @@ previewLiveVoiceBtn.addEventListener("click", async () => {
           }
         }
       );
+      if (seq !== livePreviewSeq) return;
       liveVoiceStatus.textContent = tr("preview_playing", { voice: voiceName });
       return;
     } catch (_) {
+      if (seq !== livePreviewSeq) return;
       // Fallback: direct 1-turn Gemini Live WebSocket audition
       await livePreviewer.preview({
         apiKey: draft.apiKey,
         voiceName,
         lang: activeLang,
         onStatus: (msg) => {
+          if (seq !== livePreviewSeq) return;
           liveVoiceStatus.textContent = msg;
         }
       });
+      if (seq !== livePreviewSeq) return;
       liveVoiceStatus.textContent = tr("preview_playing", { voice: voiceName });
     }
   } catch (err) {
+    if (seq !== livePreviewSeq) return;
     liveVoiceStatus.className = "vd-status err";
     liveVoiceStatus.textContent = err.message || String(err);
   } finally {
-    previewLiveVoiceBtn.disabled = false;
+    if (seq === livePreviewSeq) {
+      previewLiveVoiceBtn.disabled = false;
+    }
   }
 });
 

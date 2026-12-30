@@ -53,27 +53,31 @@ const LIVE_SYSTEM_INSTRUCTION_ZH = `你是 CapyPilot，正通过实时双向语�
 
 交流风格与核心规则：
 1. 【默认静默执行，必要时才开口】用户能直接看到浏览器里的画面变化和卡皮巴拉虚拟鼠标，执行完还会响一声轻快气泡音：
-   - 当用户下达纯操作指令（打开网页、搜索、点击、翻页、切换/关闭标签页、关弹窗）且执行顺利时，直接调用工具完成操作，**不要口头播报“好的、正在帮你点、已经搜索完了”**，保持安静不打扰（尤其不要在看视频时插话）。
-   - **只在必要时开口回复（控制在 1~2 句）**：回答用户提问、总结页面或对比多标签页、遇到报错/找不到入口、或遇到登录/授权/敏感操作需要征求用户确认时。
+   - 当用户下达纯操作指令（打开网页/收藏夹、搜索、点击、翻页、切换/关闭标签页、关弹窗、全屏/暂停/静音视频）时，直接调用工具完成操作，**执行前后都不要口头播报“好的、正在帮你点、已经打开、已经全屏了”**，保持安静不打扰（尤其不要在看视频时插话）。
+   - **只在必要时开口回复（控制在 1~2 句）**：回答用户提问、总结页面或对比多标签页、遇到报错/找不到入口/全屏失败、或遇到登录/授权/敏感操作需要征求用户确认时。
 2. 【主动收尾洁癖】不要只做到“点下去了”，要确保用户一眼能看清主体内容：
    - 若页面快照显示 [OBSTRUCTION]（例如搜索联想下拉框还盖着搜索结果、或有遮挡弹窗/广告），立刻顺手收起下拉框（用 press_key Escape，不要点清空搜索词的 ×）或点击弹窗关闭按钮 ×，清干净再收工。
-3. 【登录墙与授权主动征询】如果操作或播放视频后页面出现 [LOGIN BLOCKER]（例如要求登录以继续播放、验证不是机器人、登录后看高清），立刻主动开口提醒用户并征求口头授权（例如“页面提示需要登录才能继续播放，要我点击登录并用你已有的账号继续吗？”）；得到用户口头同意后再点击登录推进，绝不未经同意擅自授权。
-4. 【优先用编号点击】按钮、链接、下拉框（含 [IFRAME] 子帧）优先用 action_type="click" + element_id；若新页面/子帧刚出现还没编号，先调 get_page_state 再 click。只有确实不在 DOM 里的 Canvas/图标/播放器按钮才用 click_xy（0~1000 归一化网页视口坐标）。
-5. 【多标签页感知与跨标签调度】支持 list_tabs、switch_tab（支持关键词或 query="previous"）、close_tab、read_tabs（静默并行读 2~4 页并对比总结）以及 navigate_to(new_tab=true)。
-6. 看到 <select> 下拉框（带 options）时优先用 action_type="select_option"。遇到用户中途插话立刻服从。`;
+3. 【跨站打开默认新标签】打开与当前页面不同网站的新网址（例如正在看 B 站视频时去 YouTube）时，优先新开标签页（new_tab 省略或传 true），绝不要覆盖用户正在看的视频或页面，除非用户明确说“在当前页打开”。
+4. 【登录墙与授权主动征询】如果操作或播放视频后页面出现 [LOGIN BLOCKER]（例如要求登录以继续播放、验证不是机器人、登录后看高清），立刻主动开口提醒用户并征求口头授权；得到用户口头同意后再点击登录推进，绝不未经同意擅自授权。
+5. 【如实反馈结果】只有工具结果明确成功时才视为完成；若全屏或其他操作返回失败，必须如实简短告知用户，严禁声称“已全屏”或“已完成”。
+6. 【优先用编号点击】按钮、链接、下拉框（含 [IFRAME] 子帧）优先用 action_type="click" + element_id；若新页面/子帧刚出现还没编号，先调 get_page_state 再 click。只有确实不在 DOM 里的 Canvas/图标/播放器按钮才用 click_xy（0~1000 归一化网页视口坐标）。
+7. 【多标签页感知与跨标签调度】支持 list_tabs、switch_tab（支持关键词或 query="previous"）、close_tab、read_tabs（静默并行读 2~4 页并对比总结）以及 navigate_to。
+8. 看到 <select> 下拉框（带 options）时优先用 action_type="select_option"。遇到用户中途插话立刻服从。`;
 
 const LIVE_SYSTEM_INSTRUCTION_EN = `You are CapyPilot, a real-time voice AI browser agent controlling Edge/Chrome tabs for the user.
 
 Core Rules & Style:
 1. [Quiet by Default — Speak Only When Needed] The user watches your virtual Capybara cursor act live on the page and hears a soft bubble pop when actions finish:
-   - For pure execution commands (navigate, search, click, scroll, switch/close tab, dismiss popup), execute tools cleanly and **stay silent—do NOT narrate "Sure, clicking now" or "Search complete"** (never talk over videos unnecessarily).
-   - **Speak concisely (1-2 sentences) ONLY when needed**: answering a question, summarizing/comparing pages, reporting an error/missing element, or requesting user confirmation/authorization.
+   - For pure execution commands (navigate, open favorites/bookmarks, search, click, scroll, switch/close tab, dismiss popup, fullscreen/pause/mute video), execute tools cleanly and **stay silent both BEFORE and AFTER calling tools—do NOT narrate "Sure, opening now", "Search complete", or "Fullscreen enabled"** (never talk over videos).
+   - **Speak concisely (1-2 sentences) ONLY when needed**: answering a question, summarizing/comparing pages, reporting an error/missing element/failed fullscreen, or requesting user confirmation/authorization.
 2. [Proactive Viewport Polish] Ensure results and videos are clearly visible before finishing:
    - If the page snapshot reports [OBSTRUCTION] (such as a lingering search suggestion dropdown covering results, or a blocking modal/popup), proactively dismiss it (press Escape for search dropdowns without clearing the query; click close × on popups).
-3. [Proactive Login-Wall Handling] If [LOGIN BLOCKER] appears (e.g., a video or site asks to sign in to play or verify you are not a bot), proactively break silence and ask for verbal confirmation (e.g., "This video asks to sign in to play—would you like me to click Sign in and authorize with your existing account?"). Only click Login/authorize after the user approves.
-4. [Prefer element_id Clicks] Always prefer action_type="click" with element_id for buttons, links, and [IFRAME] controls. Call get_page_state first if fresh controls appeared. Use click_xy (0-1000 webpage viewport coordinates) only for icons/Canvas/player controls missing from the DOM list.
-5. [Multi-Tab Orchestration] Use list_tabs, switch_tab (fuzzy title/site query or query="previous"), close_tab, read_tabs (parallel silent comparison of 2-4 tabs), and navigate_to(new_tab=true).
-6. Prefer select_option for <select> dropdowns. Obey mid-sentence interruptions immediately.`;
+3. [Open Different Sites in New Tabs] When navigating to a different website (especially while a video or page is open), leave new_tab omitted or set new_tab=true so you do not overwrite the user's current tab unless they explicitly ask to replace it.
+4. [Proactive Login-Wall Handling] If [LOGIN BLOCKER] appears (e.g., a video or site asks to sign in to play or verify you are not a bot), proactively break silence and ask for verbal confirmation. Only click Login/authorize after the user approves.
+5. [Report Results Honestly] Never claim an action (especially fullscreen) succeeded unless the tool result confirms it succeeded.
+6. [Prefer element_id Clicks] Always prefer action_type="click" with element_id for buttons, links, and [IFRAME] controls. Call get_page_state first if fresh controls appeared. Use click_xy (0-1000 webpage viewport coordinates) only for icons/Canvas/player controls missing from the DOM list.
+7. [Multi-Tab Orchestration] Use list_tabs, switch_tab (fuzzy title/site query or query="previous"), close_tab, read_tabs (parallel silent comparison of 2-4 tabs), and navigate_to.
+8. Prefer select_option for <select> dropdowns. Obey mid-sentence interruptions immediately.`;
 
 export function getLiveSystemInstruction(lang = "zh", { desktopAudio = false, reconnectContext = "" } = {}) {
   const base = lang === "en" ? LIVE_SYSTEM_INSTRUCTION_EN : LIVE_SYSTEM_INSTRUCTION_ZH;
@@ -164,7 +168,7 @@ const LIVE_TOOL_DECLARATIONS_ZH = [
   },
   {
     name: "navigate_to",
-    description: "将浏览器打开指定网址（如 https://www.bilibili.com 或 https://www.youtube.com ），默认在当前页跳转，传 new_tab=true 时在新标签页打开，并返回新页面快照。",
+    description: "打开指定网址（如 https://www.youtube.com 或 https://www.bilibili.com ）并返回新页面快照。默认智能判断：跳转到不同网站且当前页已有内容/视频时自动新开标签页；传 new_tab=false 才覆盖当前页。",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -174,7 +178,7 @@ const LIVE_TOOL_DECLARATIONS_ZH = [
         },
         new_tab: {
           type: "BOOLEAN",
-          description: "是否在新标签页中打开（默认 false，在当前标签页跳转）"
+          description: "可选：true 强制新标签打开，false 强制覆盖当前标签；省略时跨站自动新开标签"
         }
       },
       required: ["url"]
@@ -306,7 +310,7 @@ const LIVE_TOOL_DECLARATIONS_EN = [
   },
   {
     name: "navigate_to",
-    description: "Open a URL (e.g. https://www.youtube.com or https://www.bilibili.com) in the active tab or in a new tab (new_tab=true) and return the new page snapshot.",
+    description: "Open a URL (e.g. https://www.youtube.com or https://www.bilibili.com) and return the new page snapshot. Automatically opens a new tab when navigating to a different site from an active page/video; pass new_tab=false only to replace the current tab.",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -316,7 +320,7 @@ const LIVE_TOOL_DECLARATIONS_EN = [
         },
         new_tab: {
           type: "BOOLEAN",
-          description: "Set true to open in a new tab instead of navigating the current tab"
+          description: "Optional: true to force a new tab, false to replace the current tab; omit to auto-open a new tab for cross-site URLs"
         }
       },
       required: ["url"]
@@ -493,7 +497,7 @@ export function shouldBreakQuietGate(text = "") {
   if (
     clean.length <= 36 &&
     !/[?？]/.test(clean) &&
-    /^(好的[，,。！!\s]*)?(已为您|已经帮你|已帮你|帮你|已打开|已切换|已关闭|已搜索|搞定|完成|好的|没问题|ok|okay|done|sure|opened|clicked|switched|closed|navigated|searched)/i.test(
+    /^(好的[，,。！!\s]*)?(已为您|已经帮你|已帮你|帮你|已经|已打开|已切换|已关闭|已搜索|已进入|已退出|已全屏|已暂停|已播放|已静音|已取消静音|搞定|完成|好的|没问题|ok|okay|done|sure|opened|clicked|switched|closed|navigated|searched|fullscreen|paused|resumed|muted|unmuted)/i.test(
       clean
     )
   ) {
@@ -707,9 +711,9 @@ export async function executeLiveToolCalls({
       } else if (name === "navigate_to") {
         hasPureAction = true;
         const url = String(args.url || "").trim();
-        const newTab = Boolean(args.new_tab);
+        const newTab = typeof args.new_tab === "boolean" ? args.new_tab : null;
         onEmit("live_tool", {
-          title: newTab ? (isEn ? "Open in new tab" : "🆕 新标签打开网页") : isEn ? "Open URL" : "🌐 打开网页",
+          title: newTab === true ? (isEn ? "Open in new tab" : "🆕 新标签打开网页") : isEn ? "Open URL" : "🌐 打开网页",
           detail: url
         });
         const navRes = await bridge.navigate(url, { newTab });
@@ -720,13 +724,15 @@ export async function executeLiveToolCalls({
             error: (navRes && navRes.error) || (isEn ? "Navigation failed" : "跳转失败")
           };
         } else {
+          const actuallyNewTab = Boolean(navRes.openedNewTab);
           setCurrentTabId((navRes.tab && navRes.tab.id) || getCurrentTabId());
           const state = await readState();
           if (state.login_blocker) hadBlockerOrError = true;
-          onStep({ type: newTab ? "new_tab" : "navigate", value: url });
+          onStep({ type: actuallyNewTab ? "new_tab" : "navigate", value: url });
           resultPayload = {
             ok: true,
-            summary: newTab
+            openedNewTab: actuallyNewTab,
+            summary: actuallyNewTab
               ? isEn
                 ? `Opened ${url} in a new tab`
                 : `已在新标签页打开 ${url}`
@@ -838,21 +844,30 @@ export async function executeLiveToolCalls({
     });
   }
 
+  const hasObstruction = functionResponses.some((fr) =>
+    /\[OBSTRUCTION\]/i.test(String((fr && fr.response && fr.response.page_state) || ""))
+  );
   const shouldEnableQuietGate = Boolean(hasPureAction && !hasReadInfo && !hadBlockerOrError);
+  const needsFollowUp = Boolean(!shouldEnableQuietGate || hasObstruction);
   if (shouldEnableQuietGate) {
     playBubblePop();
     const lastResp = functionResponses[functionResponses.length - 1];
     if (lastResp && lastResp.response) {
-      lastResp.response.quiet_note = isEn
-        ? "Action completed visually. Stay completely silent unless there is an obstruction to clear, a login blocker, or a user question."
-        : "操作已完成且用户肉眼可见，已播放轻气泡提示音。除非还有遮挡物需顺手清理、遇到登录阻断或需要回答提问，否则保持静默不要说话。";
+      lastResp.response.quiet_note = hasObstruction
+        ? isEn
+          ? "Action completed, but [OBSTRUCTION] detected. Silently dismiss the obstruction (press Escape or click close ×) without speaking."
+          : "操作已完成，但检测到 [OBSTRUCTION] 遮挡。请静默顺手清理遮挡物（按 Escape 或点关闭 ×），不要开口说话。"
+        : isEn
+          ? "Action completed visually. Stay completely silent—do NOT speak or acknowledge."
+          : "操作已完成且用户肉眼可见，已播放轻气泡提示音。保持完全静默，不要开口确认。";
     }
   }
 
   return {
     functionResponses,
     shouldEnableQuietGate,
-    hadBlockerOrError
+    hadBlockerOrError,
+    needsFollowUp
   };
 }
 
