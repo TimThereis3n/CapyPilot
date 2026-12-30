@@ -6,7 +6,7 @@ import { CapyPilotAgentEngine } from "./agent-engine.js";
 import { SiteMemoryStore } from "./site-memory.js";
 import { VoiceController } from "./voice-controller.js";
 import { TtsPlayer, createGeminiDesignedVoice } from "./tts-controller.js";
-import { GeminiLiveSession, LiveVoicePreviewer } from "./live-session.js";
+import { GeminiLiveSession, LiveVoicePreviewer, playBubblePop } from "./live-session.js";
 import { resolveLang, t, applyStaticI18n } from "./i18n.js";
 
 const DEFAULT_CONFIG = {
@@ -17,8 +17,11 @@ const DEFAULT_CONFIG = {
   model: "gemini-helium",
   visionMode: "auto",
   liveVoice: "Fola",
-  liveAutoVision: true,
+  liveAutoVision: false,
+  liveSilenceGate: true,
   liveDesktopAudio: false,
+  showVirtualCursor: true,
+  islandWidth: 300,
   voiceEngine: "native_gemini",
   ttsEnabled: false,
   ttsEngine: "edge_natural",
@@ -59,6 +62,8 @@ const clearMemoryBtn = document.getElementById("clearMemoryBtn");
 
 // Settings elements
 const languageSelect = document.getElementById("languageSelect");
+const islandWidthRange = document.getElementById("islandWidthRange");
+const islandWidthVal = document.getElementById("islandWidthVal");
 const providerSelect = document.getElementById("providerSelect");
 const apiKeyInput = document.getElementById("apiKeyInput");
 const baseUrlField = document.getElementById("baseUrlField");
@@ -69,8 +74,10 @@ const visionModeSelect = document.getElementById("visionModeSelect");
 const liveVoiceSelect = document.getElementById("liveVoiceSelect");
 const previewLiveVoiceBtn = document.getElementById("previewLiveVoiceBtn");
 const liveVoiceStatus = document.getElementById("liveVoiceStatus");
+const liveSilenceGateCheckbox = document.getElementById("liveSilenceGateCheckbox");
 const liveAutoVisionCheckbox = document.getElementById("liveAutoVisionCheckbox");
 const liveDesktopAudioCheckbox = document.getElementById("liveDesktopAudioCheckbox");
+const showVirtualCursorCheckbox = document.getElementById("showVirtualCursorCheckbox");
 const voiceEngineSelect = document.getElementById("voiceEngineSelect");
 const ttsCheckbox = document.getElementById("ttsCheckbox");
 const ttsConfigBox = document.getElementById("ttsConfigBox");
@@ -178,11 +185,23 @@ const browserBridge = {
   getActiveTab() {
     return chrome.runtime.sendMessage({ type: "BG_GET_ACTIVE_TAB", lang: activeLang });
   },
+  listTabs() {
+    return chrome.runtime.sendMessage({ type: "BG_LIST_TABS", lang: activeLang });
+  },
+  switchTab({ tabId = null, query = "" } = {}) {
+    return chrome.runtime.sendMessage({ type: "BG_SWITCH_TAB", tabId, query, lang: activeLang });
+  },
+  closeTab({ tabId = null, query = "" } = {}) {
+    return chrome.runtime.sendMessage({ type: "BG_CLOSE_TAB", tabId, query, lang: activeLang });
+  },
+  readTabs({ tabIds = [], queries = [] } = {}) {
+    return chrome.runtime.sendMessage({ type: "BG_READ_TABS", tabIds, queries, lang: activeLang });
+  },
   getSnapshot(tabId) {
     return chrome.runtime.sendMessage({ type: "BG_GET_SNAPSHOT", tabId, lang: activeLang });
   },
-  navigate(url) {
-    return chrome.runtime.sendMessage({ type: "BG_NAVIGATE", url, lang: activeLang });
+  navigate(url, { newTab = false } = {}) {
+    return chrome.runtime.sendMessage({ type: "BG_NAVIGATE", url, newTab: Boolean(newTab), lang: activeLang });
   },
   executeAction(tabId, action, safeMode) {
     return chrome.runtime.sendMessage({ type: "BG_EXECUTE_ACTION", tabId, action, safeMode, lang: activeLang });
@@ -195,6 +214,9 @@ const browserBridge = {
   },
   setLiveWatch(enabled) {
     return chrome.runtime.sendMessage({ type: "BG_SET_LIVE_WATCH", enabled: Boolean(enabled), lang: activeLang });
+  },
+  setCursorConfig(showCursor) {
+    return chrome.runtime.sendMessage({ type: "BG_SET_CURSOR_CONFIG", showCursor: showCursor !== false, lang: activeLang });
   }
 };
 
@@ -414,9 +436,11 @@ const liveSession = new GeminiLiveSession({
           ? tr("live_label_active", { voice: currentConfig.liveVoice || "Fola" })
           : tr("live_label_connecting");
         setStatus(isLive ? "live" : isConnecting ? "thinking" : "idle", isLive ? tr("status_live") : evt.message);
-        if (isLive) {
+        if (isConnecting) {
           liveActionCount = 0;
           liveShotCount = 0;
+          updateLiveStats();
+        } else if (isLive) {
           updateLiveStats();
         }
         if (evt.state === "idle") {
@@ -424,6 +448,20 @@ const liveSession = new GeminiLiveSession({
           activeModelCaption = null;
           confirmCard.classList.add("hidden");
         }
+        break;
+      }
+      case "live_reconnecting": {
+        liveBar.classList.remove("hidden");
+        livePill.textContent = tr("live_label_reconnecting");
+        setStatus("thinking", tr("status_reconnecting"));
+        appendTrace(tr("trace_reconnecting", { attempt: evt.attempt || 1 }), "warn");
+        break;
+      }
+      case "live_reconnected": {
+        livePill.textContent = tr("live_label_active", { voice: currentConfig.liveVoice || "Fola" });
+        setStatus("live", tr("status_live"));
+        appendTrace(tr("trace_reconnected"));
+        updateLiveStats();
         break;
       }
       case "auto_vision_changed":
@@ -491,7 +529,7 @@ const liveSession = new GeminiLiveSession({
 // Listen for event-driven page/tab changes broadcast by background.js during Live calls
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === "BG_LIVE_PAGE_EVENT") {
-    liveSession.notifyPageChanged(msg.reason || tr("status_page_changed"));
+    liveSession.notifyPageChanged(msg.reason || tr("status_page_changed"), msg);
   }
 });
 
@@ -507,10 +545,14 @@ const engine = new CapyPilotAgentEngine({
         setStatus(evt.state, evt.message);
         if (evt.state === "done") {
           confirmCard.classList.add("hidden");
-          appendMessage({ role: "done", text: evt.message });
-          ttsPlayer.speak(evt.message, getRuntimeConfig(), {
-            onError: (msg) => appendTrace(tr("trace_tts_fallback", { msg }), "warn")
-          });
+          if (evt.speakReply === false) {
+            playBubblePop();
+          } else {
+            appendMessage({ role: "done", text: evt.message });
+            ttsPlayer.speak(evt.message, getRuntimeConfig(), {
+              onError: (msg) => appendTrace(tr("trace_tts_fallback", { msg }), "warn")
+            });
+          }
         } else if (evt.state === "waiting_user") {
           confirmCard.classList.add("hidden");
           appendMessage({ role: "assistant", label: tr("msg_need_confirm"), text: evt.message });
@@ -784,12 +826,100 @@ function runQuickTask(task) {
 }
 
 // --- Settings Management ---
-function syncProviderUI() {
-  const isOpenAI = providerSelect.value === "openai";
-  baseUrlField.classList.toggle("hidden", !isOpenAI);
-  geminiModelSelect.classList.toggle("hidden", isOpenAI);
-  openaiModelInput.classList.toggle("hidden", !isOpenAI);
-  apiKeyInput.placeholder = isOpenAI ? tr("ph_api_key_openai") : tr("ph_api_key_gemini");
+const PROVIDER_UI_PRESETS = {
+  gemini: {
+    baseUrl: "",
+    defaultModel: "gemini-helium",
+    models: ["gemini-helium", "gemini-3.5-flash-lite", "gemini-4-neon"],
+    keyUrl: "https://aistudio.google.com/apikey"
+  },
+  deepseek: {
+    baseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-chat",
+    models: ["deepseek-chat", "deepseek-reasoner"],
+    keyUrl: "https://platform.deepseek.com/api_keys"
+  },
+  kimi: {
+    baseUrl: "https://api.moonshot.cn/v1",
+    defaultModel: "kimi-k2-0905-preview",
+    models: ["kimi-k2-0905-preview", "kimi-k2.5", "moonshot-v1-auto", "moonshot-v1-8k"],
+    keyUrl: "https://platform.moonshot.cn/console/api-keys"
+  },
+  qwen: {
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    defaultModel: "qwen-plus",
+    models: ["qwen-plus", "qwen-turbo", "qwen-max", "qwen-vl-max"],
+    keyUrl: "https://bailian.console.aliyun.com/?apiKey=1"
+  },
+  zhipu: {
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    defaultModel: "glm-4-plus",
+    models: ["glm-4-plus", "glm-4-flash", "glm-4v-flash"],
+    keyUrl: "https://open.bigmodel.cn/usercenter/apikeys"
+  },
+  openai: {
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o-mini",
+    models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
+    keyUrl: "https://platform.openai.com/api-keys"
+  }
+};
+
+const providerModelList = document.getElementById("providerModelList");
+const liveVoiceField = document.getElementById("liveVoiceField");
+let activeProviderDraft = "gemini";
+
+function stashCurrentProviderProfile(providerId) {
+  if (!providerId) return;
+  if (!currentConfig.providerProfiles || typeof currentConfig.providerProfiles !== "object") {
+    currentConfig.providerProfiles = {};
+  }
+  const isGemini = providerId === "gemini";
+  currentConfig.providerProfiles[providerId] = {
+    apiKey: apiKeyInput.value.trim(),
+    baseUrl: isGemini ? "" : baseUrlInput.value.trim(),
+    model: isGemini ? geminiModelSelect.value : openaiModelInput.value.trim()
+  };
+}
+
+function syncProviderUI({ fromChange = false } = {}) {
+  const prevProvider = activeProviderDraft;
+  const provider = providerSelect.value || "gemini";
+  const preset = PROVIDER_UI_PRESETS[provider] || PROVIDER_UI_PRESETS.openai;
+  const isGemini = provider === "gemini";
+
+  if (fromChange && prevProvider && prevProvider !== provider) {
+    stashCurrentProviderProfile(prevProvider);
+    const savedProfile =
+      (currentConfig.providerProfiles && currentConfig.providerProfiles[provider]) || null;
+    apiKeyInput.value = (savedProfile && savedProfile.apiKey) || "";
+    if (isGemini) {
+      geminiModelSelect.value = (savedProfile && savedProfile.model) || preset.defaultModel;
+    } else {
+      baseUrlInput.value = (savedProfile && savedProfile.baseUrl) || preset.baseUrl;
+      openaiModelInput.value = (savedProfile && savedProfile.model) || preset.defaultModel;
+    }
+  }
+  activeProviderDraft = provider;
+
+  baseUrlField.classList.toggle("hidden", isGemini);
+  geminiModelSelect.classList.toggle("hidden", !isGemini);
+  openaiModelInput.classList.toggle("hidden", isGemini);
+  if (liveVoiceField) liveVoiceField.classList.toggle("hidden", !isGemini);
+
+  apiKeyInput.placeholder = isGemini ? tr("ph_api_key_gemini") : tr("ph_api_key_openai");
+  if (!isGemini) {
+    baseUrlInput.placeholder = preset.baseUrl;
+    openaiModelInput.placeholder = preset.defaultModel;
+    if (providerModelList) {
+      providerModelList.innerHTML = (preset.models || [])
+        .map((m) => `<option value="${m}"></option>`)
+        .join("");
+    }
+  }
+  if (getFreeKeyLink && preset.keyUrl) {
+    getFreeKeyLink.href = preset.keyUrl;
+  }
 }
 
 function syncTtsUI() {
@@ -801,21 +931,28 @@ function syncTtsUI() {
 }
 
 function collectDraftConfig() {
-  const provider = providerSelect.value;
+  const provider = providerSelect.value || "gemini";
+  const preset = PROVIDER_UI_PRESETS[provider] || PROVIDER_UI_PRESETS.openai;
+  const isGemini = provider === "gemini";
+  stashCurrentProviderProfile(provider);
   return {
     ...currentConfig,
     lang: languageSelect.value || "auto",
     provider,
     apiKey: apiKeyInput.value.trim(),
-    baseUrl: baseUrlInput.value.trim() || "https://api.openai.com/v1",
-    model:
-      provider === "openai"
-        ? openaiModelInput.value.trim() || "gpt-4o-mini"
-        : geminiModelSelect.value,
+    baseUrl: isGemini ? "" : baseUrlInput.value.trim() || preset.baseUrl,
+    model: isGemini
+      ? geminiModelSelect.value || "gemini-helium"
+      : openaiModelInput.value.trim() || preset.defaultModel,
+    providerProfiles: { ...(currentConfig.providerProfiles || {}) },
     visionMode: visionModeSelect.value,
     liveVoice: liveVoiceSelect.value || "Fola",
+    liveSilenceGate: liveSilenceGateCheckbox ? liveSilenceGateCheckbox.checked : true,
     liveAutoVision: liveAutoVisionCheckbox.checked,
+    quotaSaverV2Applied: true,
     liveDesktopAudio: liveDesktopAudioCheckbox.checked,
+    showVirtualCursor: showVirtualCursorCheckbox.checked,
+    islandWidth: Number(islandWidthRange?.value || currentConfig.islandWidth || 300),
     voiceEngine: voiceEngineSelect.value,
     ttsEnabled: ttsCheckbox.checked,
     ttsEngine: ttsEngineSelect.value,
@@ -839,15 +976,37 @@ async function loadSettings() {
     await chrome.storage.local.set({ [CONFIG_KEY]: savedConfig });
   }
   currentConfig = { ...DEFAULT_CONFIG, ...(savedConfig || {}) };
+  if (!savedConfig || !savedConfig.quotaSaverV2Applied) {
+    currentConfig.liveAutoVision = false;
+    currentConfig.liveSilenceGate = true;
+  }
+  if (!currentConfig.providerProfiles || typeof currentConfig.providerProfiles !== "object") {
+    currentConfig.providerProfiles = {};
+  }
+  const initProvider = currentConfig.provider || "gemini";
+  if (currentConfig.apiKey && !currentConfig.providerProfiles[initProvider]) {
+    currentConfig.providerProfiles[initProvider] = {
+      apiKey: currentConfig.apiKey,
+      baseUrl: currentConfig.baseUrl || "",
+      model: currentConfig.model || ""
+    };
+  }
+  activeProviderDraft = initProvider;
 
   languageSelect.value = currentConfig.lang || "auto";
-  providerSelect.value = currentConfig.provider || "gemini";
+  const initWidth = Math.max(220, Math.min(460, Math.round(Number(currentConfig.islandWidth || 300))));
+  if (islandWidthRange) islandWidthRange.value = String(initWidth);
+  if (islandWidthVal) islandWidthVal.textContent = `${initWidth} px`;
+  providerSelect.value = initProvider;
+  const initPreset = PROVIDER_UI_PRESETS[initProvider] || PROVIDER_UI_PRESETS.openai;
   apiKeyInput.value = currentConfig.apiKey || "";
-  baseUrlInput.value = currentConfig.baseUrl || "https://api.openai.com/v1";
+  baseUrlInput.value = currentConfig.baseUrl || initPreset.baseUrl || "";
   visionModeSelect.value = currentConfig.visionMode || "auto";
   liveVoiceSelect.value = currentConfig.liveVoice || "Fola";
-  liveAutoVisionCheckbox.checked = currentConfig.liveAutoVision !== false;
+  if (liveSilenceGateCheckbox) liveSilenceGateCheckbox.checked = currentConfig.liveSilenceGate !== false;
+  liveAutoVisionCheckbox.checked = currentConfig.liveAutoVision === true;
   liveDesktopAudioCheckbox.checked = Boolean(currentConfig.liveDesktopAudio);
+  showVirtualCursorCheckbox.checked = currentConfig.showVirtualCursor !== false;
   voiceEngineSelect.value = currentConfig.voiceEngine || "native_gemini";
   ttsCheckbox.checked = Boolean(currentConfig.ttsEnabled);
   ttsEngineSelect.value = currentConfig.ttsEngine || "edge_natural";
@@ -862,18 +1021,38 @@ async function loadSettings() {
   geminiCustomVoiceIdInput.value = currentConfig.geminiCustomVoiceId || "";
   safeModeCheckbox.checked = currentConfig.safeMode !== false;
 
-  if (currentConfig.provider === "openai") {
-    openaiModelInput.value = currentConfig.model || "gpt-4o-mini";
+  if (initProvider !== "gemini") {
+    openaiModelInput.value = currentConfig.model || initPreset.defaultModel;
   } else {
     geminiModelSelect.value = currentConfig.model || "gemini-helium";
   }
 
-  liveSession.autoVision = currentConfig.liveAutoVision !== false;
+  liveSession.autoVision = currentConfig.liveAutoVision === true;
+  liveSession.silenceGate = currentConfig.liveSilenceGate !== false;
+  browserBridge.setCursorConfig(currentConfig.showVirtualCursor !== false).catch(() => {});
   applyLanguage(currentConfig.lang || "auto");
+  syncProviderUI({ fromChange: false });
   syncTtsUI();
 
+  if (islandWidthRange) {
+    islandWidthRange.oninput = () => {
+      const w = Number(islandWidthRange.value || 300);
+      if (islandWidthVal) islandWidthVal.textContent = `${w} px`;
+      chrome.runtime.sendMessage({ type: "BG_ISLAND_PREVIEW_WIDTH", width: w }).catch(() => {});
+    };
+  }
+
+  const isEmbedded = new URLSearchParams(window.location.search).get("embedded") === "1";
+  const closeEmbeddedBtn = document.getElementById("closeEmbeddedBtn");
+  if (isEmbedded && closeEmbeddedBtn) {
+    closeEmbeddedBtn.classList.remove("hidden");
+    closeEmbeddedBtn.onclick = () => {
+      window.parent?.postMessage({ type: "CAPYPILOT_CLOSE_SETTINGS_DRAWER" }, "*");
+    };
+  }
+
+  openSettingsSheet();
   if (!currentConfig.apiKey) {
-    openSettingsSheet();
     setStatus("waiting_user", tr("status_need_key"));
   }
 }
@@ -881,15 +1060,30 @@ async function loadSettings() {
 async function saveSettings() {
   currentConfig = collectDraftConfig();
   await chrome.storage.local.set({ [CONFIG_KEY]: currentConfig });
+  const resolved = resolveLang(currentConfig.lang || "auto");
+  chrome.runtime
+    .sendMessage({
+      type: "BG_SETTINGS_SAVED",
+      showVirtualCursor: currentConfig.showVirtualCursor !== false,
+      islandWidth: currentConfig.islandWidth,
+      lang: resolved
+    })
+    .catch(() => {});
   applyLanguage(currentConfig.lang || "auto");
+  liveSession.silenceGate = currentConfig.liveSilenceGate !== false;
   if (liveSession.isActive) {
-    liveSession.setAutoVision(currentConfig.liveAutoVision !== false, { pushImmediately: false });
+    liveSession.setAutoVision(currentConfig.liveAutoVision === true, { pushImmediately: false });
   } else {
-    liveSession.autoVision = currentConfig.liveAutoVision !== false;
+    liveSession.autoVision = currentConfig.liveAutoVision === true;
     syncVisionToggleUI(liveSession.autoVision);
   }
-  closeSheets();
-  setStatus("idle", currentConfig.apiKey ? tr("status_ready") : tr("status_need_key"));
+  setStatus("idle", currentConfig.apiKey ? tr("status_saved") : tr("status_need_key"));
+  const isEmbedded = new URLSearchParams(window.location.search).get("embedded") === "1";
+  if (isEmbedded) {
+    setTimeout(() => {
+      window.parent?.postMessage({ type: "CAPYPILOT_CLOSE_SETTINGS_DRAWER" }, "*");
+    }, 320);
+  }
 }
 
 function submitPrompt(overrideText) {
@@ -968,7 +1162,7 @@ liveHangupBtn.addEventListener("click", () => {
   liveSession.stop(tr("status_hangup"));
 });
 
-providerSelect.addEventListener("change", syncProviderUI);
+providerSelect.addEventListener("change", () => syncProviderUI({ fromChange: true }));
 ttsCheckbox.addEventListener("change", syncTtsUI);
 ttsEngineSelect.addEventListener("change", syncTtsUI);
 
@@ -1099,6 +1293,8 @@ libraryToggleBtn.addEventListener("click", async () => {
     libraryPanel.classList.remove("hidden");
     libraryToggleBtn.classList.add("active");
     await renderLibrary();
+  } else if (document.body.classList.contains("settings-only")) {
+    openSettingsSheet();
   }
 });
 

@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "CapyPilot",
-  "version": "1.1.0",
-  "description": "Chrome / Edge Side Panel AI browser agent with Gemini Live voice, Auto-Vision, iframe + click_xy fallback, and EN/ZH UI.",
+  "version": "2.0.0",
+  "description": "Zero-sidebar Chrome / Edge AI browser copilot with top Dynamic Island, W1 Capybara virtual cursor, cursor-anchored comic bubbles, and persistent Gemini Live voice.",
   "permissions": [
     "sidePanel",
+    "offscreen",
     "activeTab",
     "tabs",
     "scripting",
@@ -17,7 +18,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "CapyPilot",
+    "default_title": "CapyPilot · Live Voice",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
@@ -27,11 +28,21 @@
   "side_panel": {
     "default_path": "sidepanel.html"
   },
+  "options_page": "sidepanel.html",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "assets/capybara.png",
+        "sidepanel.html"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ],
   "content_scripts": [
     {
       "matches": ["<all_urls>"],

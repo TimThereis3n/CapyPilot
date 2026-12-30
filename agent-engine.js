@@ -48,6 +48,27 @@ export function formatSnapshotForPrompt(snapshot, lang = "zh") {
     );
   }
 
+  if (Array.isArray(snapshot.obstructions) && snapshot.obstructions.length > 0) {
+    for (const obs of snapshot.obstructions) {
+      lines.push(isEn ? `[OBSTRUCTION] ${obs.description}` : `【页面遮挡】[OBSTRUCTION] ${obs.description}`);
+    }
+  }
+
+  if (snapshot.loginBlocker && snapshot.loginBlocker.detected) {
+    const b = snapshot.loginBlocker;
+    const btnPart =
+      b.loginElementId != null
+        ? isEn
+          ? ` | Login button: [${b.loginElementId}] "${b.loginLabel || "Sign in"}"`
+          : ` | 登录按钮：[${b.loginElementId}]「${b.loginLabel || "登录"}」`
+        : "";
+    lines.push(
+      isEn
+        ? `[LOGIN BLOCKER] Page requires sign-in: "${b.reason || "Sign in to continue"}"${btnPart}. Ask user for confirmation before clicking Login/authorizing.`
+        : `【登录墙阻断】[LOGIN BLOCKER] 页面提示需要登录：「${b.reason || "请先登录"}」${btnPart}。请主动询问用户是否点击登录并用已有账号授权继续。`
+    );
+  }
+
   if (snapshot.pageDigest) {
     lines.push(isEn ? `Visible page digest: ${snapshot.pageDigest}` : `页面可见正文摘要: ${snapshot.pageDigest}`);
   }
@@ -80,6 +101,7 @@ export function buildTurnPrompt({
   steeringNotes,
   history,
   snapshot,
+  openTabs = [],
   siteHints = [],
   forcedVisionReason = "",
   hasAudioAttachment = false,
@@ -107,6 +129,31 @@ export function buildTurnPrompt({
         ? `[Mid-Flight User Steering / Interrupts (Highest Priority)]\n`
         : `【用户中途补充/打断指令（最高优先级，必须立即服从）】\n`) +
         steeringNotes.map((n, i) => `${i + 1}. ${n}`).join("\n")
+    );
+  }
+
+  if (Array.isArray(openTabs) && openTabs.length > 0) {
+    const shown = openTabs.slice(0, 10);
+    const tabLines = shown.map((t) => {
+      const flags = [];
+      if (t.active) flags.push(isEn ? "ACTIVE" : "当前");
+      if (t.previous) flags.push(isEn ? "PREV" : "刚才");
+      if (t.audible) flags.push(isEn ? "AUDIBLE" : "有声");
+      const flagStr = flags.length > 0 ? `[${flags.join(",")}] ` : "";
+      const title = String(t.title || (isEn ? "Untitled" : "无标题")).slice(0, 50);
+      const url = String(t.url || "").slice(0, 90);
+      return `tab_id=${t.id} ${flagStr}"${title}" (${url})`;
+    });
+    const moreNote =
+      openTabs.length > shown.length
+        ? isEn
+          ? `\n...and ${openTabs.length - shown.length} more tab(s)`
+          : `\n…另有 ${openTabs.length - shown.length} 个标签页`
+        : "";
+    sections.push(
+      (isEn ? `[Open Tabs in Window (${openTabs.length})]\n` : `【当前窗口已打开标签页（共 ${openTabs.length} 个）】\n`) +
+        tabLines.join("\n") +
+        moreNote
     );
   }
 
@@ -418,6 +465,9 @@ export class CapyPilotAgentEngine {
           }
         }
 
+        const tabsRes = await this.bridge.listTabs?.().catch(() => null);
+        const openTabs = tabsRes && tabsRes.ok && Array.isArray(tabsRes.tabs) ? tabsRes.tabs : [];
+
         const audioForTurn = pendingAudio;
         pendingAudio = null;
 
@@ -426,6 +476,7 @@ export class CapyPilotAgentEngine {
           steeringNotes,
           history,
           snapshot,
+          openTabs,
           siteHints,
           forcedVisionReason: screenshot ? visionReason : "",
           hasAudioAttachment: Boolean(audioForTurn),
@@ -509,8 +560,14 @@ export class CapyPilotAgentEngine {
               this.emit("memory_saved", saved);
             }
           }
+          const usedReadTabs = recordedSteps.some((s) => s.type === "read_tabs");
+          const speakReply =
+            typeof plan.speak_reply === "boolean"
+              ? plan.speak_reply
+              : recordedSteps.length === 0 || usedReadTabs;
           this.emit("status", {
             state: "done",
+            speakReply,
             message: plan.message || (isEn ? "Task completed!" : "任务已完成！")
           });
           return;
@@ -578,8 +635,10 @@ export class CapyPilotAgentEngine {
           this.emit("action_start", { action, index: i + 1, total: actions.length });
 
           let execResult;
-          if (action.type === "navigate") {
-            const navRes = await this.bridge.navigate(action.value);
+          let extraHistoryNote = "";
+          if (action.type === "navigate" || action.type === "new_tab") {
+            const openInNewTab = action.type === "new_tab";
+            const navRes = await this.bridge.navigate(action.value, { newTab: openInNewTab });
             if (navRes && navRes.ok) {
               currentTabId = (navRes.tab && navRes.tab.id) || currentTabId;
               lastPageUrl = action.value;
@@ -587,13 +646,116 @@ export class CapyPilotAgentEngine {
                 executed: true,
                 urlChanged: true,
                 domChanged: true,
+                switchedToNewTab: openInNewTab,
                 newUrl: action.value,
-                summary: isEn ? `Opened ${action.value}` : `已打开网址 ${action.value}`
+                summary: openInNewTab
+                  ? isEn
+                    ? `Opened ${action.value} in a new tab`
+                    : `已在新标签页打开 ${action.value}`
+                  : isEn
+                    ? `Opened ${action.value}`
+                    : `已打开网址 ${action.value}`
               };
             } else {
               execResult = {
                 executed: false,
                 error: (navRes && navRes.error) || (isEn ? "Failed to open URL" : "打开网址失败")
+              };
+            }
+          } else if (action.type === "switch_tab") {
+            const raw = String(action.value || "").trim();
+            const parsed = /^\d+$/.test(raw) ? { tabId: Number(raw), query: "" } : { tabId: null, query: raw };
+            const swRes = await this.bridge.switchTab?.(parsed);
+            if (swRes && swRes.ok) {
+              currentTabId = (swRes.tab && swRes.tab.id) || currentTabId;
+              if (swRes.tab && swRes.tab.url) lastPageUrl = swRes.tab.url;
+              execResult = {
+                executed: true,
+                urlChanged: true,
+                domChanged: true,
+                switchedToNewTab: true,
+                newUrl: (swRes.tab && swRes.tab.url) || "",
+                summary:
+                  swRes.summary ||
+                  (isEn
+                    ? `Switched to tab "${(swRes.tab && swRes.tab.title) || raw}"`
+                    : `已切换到标签页「${(swRes.tab && swRes.tab.title) || raw}」`)
+              };
+            } else {
+              execResult = {
+                executed: false,
+                error: (swRes && swRes.error) || (isEn ? "Failed to switch tab" : "切换标签页失败")
+              };
+            }
+          } else if (action.type === "close_tab") {
+            const raw = String(action.value || "").trim();
+            const parsed = /^\d+$/.test(raw) ? { tabId: Number(raw), query: "" } : { tabId: null, query: raw };
+            const clRes = await this.bridge.closeTab?.(parsed);
+            if (clRes && clRes.ok) {
+              currentTabId = (clRes.activeTab && clRes.activeTab.id) || null;
+              if (clRes.activeTab && clRes.activeTab.url) lastPageUrl = clRes.activeTab.url;
+              execResult = {
+                executed: true,
+                urlChanged: true,
+                domChanged: true,
+                switchedToNewTab: true,
+                newUrl: (clRes.activeTab && clRes.activeTab.url) || "",
+                summary:
+                  clRes.summary ||
+                  (isEn
+                    ? `Closed tab "${(clRes.closedTab && clRes.closedTab.title) || raw}"`
+                    : `已关闭标签页「${(clRes.closedTab && clRes.closedTab.title) || raw}」`)
+              };
+            } else {
+              execResult = {
+                executed: false,
+                error: (clRes && clRes.error) || (isEn ? "Failed to close tab" : "关闭标签页失败")
+              };
+            }
+          } else if (action.type === "read_tabs") {
+            const raw = String(action.value || "").trim();
+            const tokens = raw
+              ? raw
+                  .split(/[,，;；\n]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              : [];
+            const tabIds = [];
+            const queries = [];
+            for (const tok of tokens) {
+              if (/^\d+$/.test(tok)) tabIds.push(Number(tok));
+              else queries.push(tok);
+            }
+            const rdRes = await this.bridge.readTabs?.({ tabIds, queries });
+            if (rdRes && rdRes.ok && Array.isArray(rdRes.tabs)) {
+              const titles = rdRes.tabs
+                .map((t) => `"${String(t.title || t.url || t.tabId).slice(0, 32)}"`)
+                .join(isEn ? ", " : "、");
+              const digestBlocks = rdRes.tabs.map((t, idx) => {
+                const head = Array.isArray(t.headings) && t.headings.length > 0
+                  ? `${isEn ? "Headings" : "主标题"}: ${t.headings.slice(0, 4).join(" / ")}`
+                  : "";
+                const body = t.error
+                  ? `${isEn ? "Error" : "读取失败"}: ${t.error}`
+                  : String(t.digest || "").slice(0, 700);
+                return `[Tab ${idx + 1} | tab_id=${t.tabId}${t.active ? (isEn ? " ACTIVE" : " 当前") : ""}] "${t.title || ""}" (${t.url || ""})${head ? `\n${head}` : ""}\n${body}`;
+              });
+              extraHistoryNote = `${
+                isEn ? "[Cross-Tab Read Results]" : "【跨标签页读取结果】"
+              }\n${digestBlocks.join("\n---\n").slice(0, 2800)}`;
+              execResult = {
+                executed: true,
+                urlChanged: false,
+                domChanged: true,
+                breakBatch: true,
+                summary: isEn
+                  ? `Read ${rdRes.tabs.length} tab(s): ${titles}`
+                  : `已并行读取 ${rdRes.tabs.length} 个标签页：${titles}`
+              };
+            } else {
+              execResult = {
+                executed: false,
+                error: (rdRes && rdRes.error) || (isEn ? "Failed to read tabs" : "并行读取标签页失败")
               };
             }
           } else {
@@ -672,6 +834,9 @@ export class CapyPilotAgentEngine {
                   execResult.summary || execResult.error || "完成"
                 } [${check.met ? "符合预期" : `触发纠错: ${check.reason}`}]`
           );
+          if (extraHistoryNote) {
+            history.push(extraHistoryNote);
+          }
 
           if (!check.met) {
             this.metrics.corrections += 1;
@@ -684,7 +849,7 @@ export class CapyPilotAgentEngine {
             break;
           }
 
-          if (execResult.urlChanged || execResult.switchedToNewTab) {
+          if (execResult.urlChanged || execResult.switchedToNewTab || execResult.breakBatch) {
             break;
           }
         }

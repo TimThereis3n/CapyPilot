@@ -7,6 +7,11 @@
   window.__capyPilotLoaded = true;
 
   const IS_TOP_FRAME = window === window.top;
+  if (IS_TOP_FRAME) {
+    ["capy-pilot-island-host", "capy-pilot-cursor-host", "capy-pilot-overlay-root"].forEach((id) => {
+      document.querySelectorAll(`#${id}`).forEach((el) => el.remove());
+    });
+  }
   const elementRegistry = new Map();
   let lastSnapshotLabels = new Set();
 
@@ -515,6 +520,8 @@
       .filter(Boolean)
       .slice(0, 8);
 
+    const blockerInfo = detectPageBlockers(elements, videoInfo);
+
     return {
       url: window.location.href,
       title: document.title || "",
@@ -524,11 +531,153 @@
       scrollHeight: document.documentElement.scrollHeight || 0,
       headings: headingTexts,
       videoInfo,
+      obstructions: blockerInfo.obstructions,
+      loginBlocker: blockerInfo.loginBlocker,
       pageDigest: extractReadableDigest(520, sameOriginDocs),
       hasCrossOriginFrames: crossOriginFrames.length > 0,
       crossOriginFrameCount: crossOriginFrames.length,
       elements
     };
+  }
+
+  // --- Proactive Obstruction & Login-Wall Detection ---
+  const SEARCH_DROPDOWN_SELECTORS = [
+    ".ytSearchboxComponentSuggestionsContainer",
+    "ytd-searchbox #suggestions",
+    ".gstl_50 .sbsb_b",
+    ".sbsb_b",
+    ".bili-search-panel",
+    ".search-panel",
+    ".trending-list",
+    "[role='listbox']"
+  ].join(",");
+
+  const LOGIN_WALL_TEXT_RE =
+    /(sign in to confirm you.?re not a bot|sign in to continue|please sign in|log in to continue|login required|登录以继续|登录后观看|登录解锁|请先登录|立即登录|扫码登录|账号密码登录)/i;
+  const LOGIN_CTA_RE = /^(sign in|log in|login|登录|立即登录|去登录|账号登录|继续登录)$/i;
+  const LOGIN_CTA_LOOSE_RE = /(sign in|log in|登录)/i;
+  const CLOSE_BTN_RE = /^(close|dismiss|关闭|取消|×|✕|x)$/i;
+
+  function findVisibleSearchDropdown() {
+    let nodes = [];
+    try {
+      nodes = Array.from(document.querySelectorAll(SEARCH_DROPDOWN_SELECTORS));
+    } catch (_) {
+      return null;
+    }
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    for (const el of nodes) {
+      if (!isElementVisible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 180 && r.height >= 90 && r.top >= 0 && r.top <= vh * 0.45 && r.left < vw * 0.85) {
+        if (cleanText(el.innerText || el.textContent, 30).length > 0) {
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  function detectPageBlockers(elements = [], videoInfo = null) {
+    const isEn = activeLang === "en";
+    const obstructions = [];
+    let loginBlocker = null;
+
+    // 1. Open search suggestion dropdown covering search results
+    const searchDrop = findVisibleSearchDropdown();
+    if (searchDrop) {
+      obstructions.push({
+        type: "search_dropdown",
+        description: isEn
+          ? "Search suggestion dropdown is still open and covering results (press Escape or blur to close without clearing query)"
+          : "搜索联想下拉框仍处于展开状态并遮挡结果（按 Escape 或点击空白处收起，不要点清空词的 ×）"
+      });
+    }
+
+    // 2. Blocking fixed modal/dialog or player error/login gate
+    const dialogSelectors = [
+      "[role='dialog']",
+      "[aria-modal='true']",
+      "tp-yt-paper-dialog",
+      "#error-screen",
+      "yt-player-error-message-renderer",
+      ".bili-mini-mask",
+      ".bili-mini-login-wrapper",
+      ".bpx-player-toast-login",
+      ".login-modal",
+      ".login-dialog"
+    ].join(",");
+
+    let dialogs = [];
+    try {
+      dialogs = Array.from(document.querySelectorAll(dialogSelectors));
+    } catch (_) {
+      dialogs = [];
+    }
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    for (const dlg of dialogs) {
+      if (!isElementVisible(dlg)) continue;
+      const r = dlg.getBoundingClientRect();
+      if (r.width < 160 || r.height < 60) continue;
+      const text = cleanText(dlg.innerText || dlg.textContent, 160);
+      if (!text) continue;
+
+      // Match close button and login button inside this dialog's bounding box
+      const insideEls = (elements || []).filter((e) => {
+        const ex = (e.x / 1000) * vw;
+        const ey = (e.y / 1000) * vh;
+        return ex >= r.left - 24 && ex <= r.right + 24 && ey >= r.top - 24 && ey <= r.bottom + 24;
+      });
+      const closeBtn = insideEls.find((e) => CLOSE_BTN_RE.test(cleanText(e.text, 24)) || /close|关闭/i.test(e.text));
+      const loginBtn =
+        insideEls.find((e) => LOGIN_CTA_RE.test(cleanText(e.text, 24))) ||
+        insideEls.find((e) => LOGIN_CTA_LOOSE_RE.test(e.text));
+
+      if (LOGIN_WALL_TEXT_RE.test(text) || (loginBtn && /登录|sign in|log in|account|账号/i.test(text))) {
+        loginBlocker = {
+          detected: true,
+          reason: text.slice(0, 110),
+          loginElementId: loginBtn ? loginBtn.id : null,
+          loginLabel: loginBtn ? loginBtn.text : "",
+          closeElementId: closeBtn ? closeBtn.id : null
+        };
+      } else if (r.width * r.height > vw * vh * 0.08) {
+        obstructions.push({
+          type: "popup",
+          closeElementId: closeBtn ? closeBtn.id : null,
+          description: isEn
+            ? `Popup/modal visible: "${text.slice(0, 60)}"${closeBtn ? ` (close button [${closeBtn.id}])` : ""}`
+            : `页面存在遮挡弹窗：「${text.slice(0, 60)}」${closeBtn ? `（关闭按钮 [${closeBtn.id}]）` : ""}`
+        });
+      }
+    }
+
+    // 3. Video player blocked by non-dialog login gate (e.g. YouTube bot-check / sign-in banner inside player)
+    if (!loginBlocker && videoInfo && !videoInfo.playing) {
+      const playerErrorEl = document.querySelector(
+        ".ytp-error, .ytp-error-content-wrap, .bpx-player-ctrl-btn-login, .bpx-player-login-tip"
+      );
+      if (playerErrorEl && isElementVisible(playerErrorEl)) {
+        const errText = cleanText(playerErrorEl.innerText || playerErrorEl.textContent, 140);
+        if (LOGIN_WALL_TEXT_RE.test(errText) || /sign in|log in|登录/i.test(errText)) {
+          const loginBtn =
+            (elements || []).find((e) => LOGIN_CTA_RE.test(cleanText(e.text, 24))) ||
+            (elements || []).find((e) => LOGIN_CTA_LOOSE_RE.test(e.text));
+          loginBlocker = {
+            detected: true,
+            reason: errText.slice(0, 110),
+            loginElementId: loginBtn ? loginBtn.id : null,
+            loginLabel: loginBtn ? loginBtn.text : "",
+            closeElementId: null
+          };
+        }
+      }
+    }
+
+    return { obstructions: obstructions.slice(0, 3), loginBlocker };
   }
 
   // Expose child-frame snapshot collector for single-IPC multi-frame aggregation from background.js
@@ -540,6 +689,1298 @@
       return null;
     }
   };
+
+  // --- W1 Cartoon Capybara Virtual Cursor (Shadow DOM, smooth glide, no dashed trail, no teleporting) ---
+  const W1_CURSOR_SVG = `<svg width="34" height="34" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M5.2 4.8C4.4 3.1 6.2 1.8 8.1 2.5L32.5 11.4C34.7 12.2 34.9 15.3 32.8 16.6L23.2 21.8L17.4 32.1C16.2 34.2 13 33.8 12.2 31.5L5.2 4.8Z" fill="#C68B59" stroke="#2B1D14" stroke-width="2.8" stroke-linejoin="round"/>
+    <path d="M16.1 31.4L22.2 20.8L32 15.4C32.9 14.9 33 13.7 32.2 13.1L20.9 19.1L16.1 31.4Z" fill="#A66A3B" opacity="0.55"/>
+    <path d="M9.4 10.6L13.5 24.6" stroke="#FFF8EE" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="14.5" cy="28.1" r="1.35" fill="#FFF8EE"/>
+  </svg>`;
+
+  const CapyCursor = (() => {
+    let enabled = true;
+    let liveActive = false;
+    let bubbleAnchored = false;
+    let host = null;
+    let shadow = null;
+    let layer = null;
+    let pointerEl = null;
+    let typingPill = null;
+    let pos = { x: 0, y: 0, initialized: false };
+    let rafId = null;
+    let hideTimer = null;
+
+    function isVideoActivelyPlaying() {
+      try {
+        const videos = document.querySelectorAll("video");
+        for (const v of videos) {
+          if (!v.paused && !v.ended && v.readyState >= 2) {
+            const r = v.getBoundingClientRect();
+            if (r.width >= 200 && r.height >= 120) return true;
+          }
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    function ensureMounted() {
+      if (!IS_TOP_FRAME || !enabled) return false;
+      if (host && host.isConnected && pointerEl) return true;
+
+      host = document.createElement("div");
+      host.id = "capy-pilot-cursor-host";
+      Object.assign(host.style, {
+        position: "fixed",
+        inset: "0",
+        pointerEvents: "none",
+        zIndex: "2147483647"
+      });
+      shadow = host.attachShadow({ mode: "open" });
+      shadow.innerHTML = `
+        <style>
+          .layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+          .ptr {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 34px;
+            height: 34px;
+            margin-left: -4px;
+            margin-top: -4px;
+            opacity: 0;
+            transform-origin: 4px 4px;
+            transition: opacity 240ms ease, transform 105ms cubic-bezier(0.22, 1, 0.36, 1);
+            filter: drop-shadow(0 0 1.2px rgba(255, 248, 238, 0.6)) drop-shadow(0 3px 5px rgba(0, 0, 0, 0.35));
+            will-change: left, top, transform, opacity;
+          }
+          .ptr.visible { opacity: 1; }
+          .ptr.standby { opacity: 0.82; }
+          .ptr.pressing { transform: scale(0.84) rotate(-5deg); }
+          .ptr.hovering { transform: scale(1.07); }
+          .pill {
+            position: absolute;
+            left: 28px;
+            top: 24px;
+            border-radius: 999px;
+            border: 2px solid #2B1D14;
+            background: #FFF6E8;
+            color: #2B1D14;
+            padding: 2px 6px;
+            font: 800 11px/1 system-ui, sans-serif;
+            box-shadow: 1.5px 1.5px 0 #2B1D14;
+            opacity: 0;
+            transform: scale(0.85);
+            transition: opacity 140ms ease, transform 140ms ease;
+          }
+          .pill.show { opacity: 1; transform: scale(1); }
+          .ripple {
+            position: fixed;
+            width: 24px;
+            height: 24px;
+            border-radius: 9999px;
+            border: 2.5px solid #C68B59;
+            background: rgba(255, 198, 128, 0.32);
+            pointer-events: none;
+            animation: capyRing 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          }
+          .spark {
+            position: fixed;
+            width: 24px;
+            height: 24px;
+            pointer-events: none;
+            animation: capySpark 360ms ease-out forwards;
+          }
+          @keyframes capyRing {
+            0% { transform: translate(-50%, -50%) scale(0.25); opacity: 0.95; }
+            100% { transform: translate(-50%, -50%) scale(2.15); opacity: 0; }
+          }
+          @keyframes capySpark {
+            0% { transform: translate(-50%, -50%) scale(0.4) rotate(0deg); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1.3) rotate(26deg); opacity: 0; }
+          }
+        </style>
+        <div class="layer">
+          <div class="ptr">
+            ${W1_CURSOR_SVG}
+            <div class="pill">···</div>
+          </div>
+        </div>
+      `;
+      layer = shadow.querySelector(".layer");
+      pointerEl = shadow.querySelector(".ptr");
+      typingPill = shadow.querySelector(".pill");
+      (document.documentElement || document.body).appendChild(host);
+      return true;
+    }
+
+    function cancelHide() {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+    }
+
+    function scheduleAutoFade(delayMs = 5500) {
+      cancelHide();
+      hideTimer = setTimeout(() => {
+        if (!pointerEl) return;
+        if (typingPill) typingPill.classList.remove("show");
+        // Never hide cursor while a comic bubble is anchored to it
+        if (bubbleAnchored) {
+          pointerEl.classList.add("visible");
+          pointerEl.classList.remove("standby");
+          return;
+        }
+        // While Live Voice is active and no video is actively playing, keep cursor gently parked & visible
+        if (liveActive && !isVideoActivelyPlaying()) {
+          pointerEl.classList.remove("visible");
+          pointerEl.classList.add("standby");
+          // Re-check periodically in case the user starts playing a video
+          hideTimer = setTimeout(() => {
+            if (pointerEl && liveActive && !bubbleAnchored && isVideoActivelyPlaying()) {
+              pointerEl.classList.remove("visible", "standby");
+            }
+          }, 4000);
+          return;
+        }
+        pointerEl.classList.remove("visible", "standby");
+      }, delayMs);
+    }
+
+    function seedFromNormalized(startCursor) {
+      if (pos.initialized) return;
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      if (startCursor && Number.isFinite(startCursor.nx) && Number.isFinite(startCursor.ny)) {
+        pos.x = Math.max(8, Math.min(vw - 8, (startCursor.nx / 1000) * vw));
+        pos.y = Math.max(8, Math.min(vh - 8, (startCursor.ny / 1000) * vh));
+      } else {
+        pos.x = Math.round(vw * 0.56);
+        pos.y = Math.round(vh * 0.24);
+      }
+      pos.initialized = true;
+      if (pointerEl) {
+        pointerEl.style.left = `${pos.x}px`;
+        pointerEl.style.top = `${pos.y}px`;
+      }
+    }
+
+    function getNormalizedPos() {
+      const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
+      const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
+      return {
+        nx: Math.max(0, Math.min(1000, Math.round((pos.x / vw) * 1000))),
+        ny: Math.max(0, Math.min(1000, Math.round((pos.y / vh) * 1000)))
+      };
+    }
+
+    function spawnClickRipple(x, y) {
+      if (!layer) return;
+      const ring = document.createElement("div");
+      ring.className = "ripple";
+      ring.style.left = `${x}px`;
+      ring.style.top = `${y}px`;
+      layer.appendChild(ring);
+
+      const spark = document.createElement("div");
+      spark.className = "spark";
+      spark.style.left = `${x}px`;
+      spark.style.top = `${y}px`;
+      spark.innerHTML = `<svg viewBox="0 0 26 26" width="24" height="24"><path d="M13 1L14.8 8.2L22 10L14.8 11.8L13 19L11.2 11.8L4 10L11.2 8.2Z" fill="#FF9F1C" stroke="#2B1D14" stroke-width="1.4"/></svg>`;
+      layer.appendChild(spark);
+
+      setTimeout(() => {
+        ring.remove();
+        spark.remove();
+      }, 430);
+    }
+
+    function moveTo(tx, ty, { startCursor = null, clickEffect = false, hoverEffect = false, showTyping = false } = {}) {
+      if (!enabled || !IS_TOP_FRAME) return Promise.resolve(getNormalizedPos());
+      if (!ensureMounted()) return Promise.resolve(getNormalizedPos());
+
+      cancelHide();
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      const clampedX = Math.max(4, Math.min(vw - 4, tx));
+      const clampedY = Math.max(4, Math.min(vh - 4, ty));
+
+      seedFromNormalized(startCursor);
+      pointerEl.classList.remove("standby", "pressing", "hovering");
+      pointerEl.classList.add("visible");
+      if (!showTyping && typingPill) typingPill.classList.remove("show");
+
+      const sx = pos.x;
+      const sy = pos.y;
+      const dist = Math.hypot(clampedX - sx, clampedY - sy);
+      // Slight gentle arc for natural human-like glide (no dashed trail, no teleport!)
+      const mx = (sx + clampedX) / 2;
+      const my = (sy + clampedY) / 2 - Math.min(26, dist * 0.12);
+      const dur = dist < 8 ? 55 : Math.max(175, Math.min(290, 120 + dist * 0.24));
+      const t0 = performance.now();
+
+      return new Promise((resolve) => {
+        const step = (now) => {
+          const raw = Math.min(1, (now - t0) / dur);
+          const t = 1 - Math.pow(1 - raw, 3); // easeOutCubic
+          const u = 1 - t;
+          const x = u * u * sx + 2 * u * t * mx + t * t * clampedX;
+          const y = u * u * sy + 2 * u * t * my + t * t * clampedY;
+          pos.x = x;
+          pos.y = y;
+          pointerEl.style.left = `${x}px`;
+          pointerEl.style.top = `${y}px`;
+
+          if (raw < 1) {
+            rafId = requestAnimationFrame(step);
+            return;
+          }
+          rafId = null;
+
+          if (clickEffect) {
+            pointerEl.classList.add("pressing");
+            spawnClickRipple(clampedX, clampedY);
+            setTimeout(() => {
+              if (pointerEl) pointerEl.classList.remove("pressing");
+              if (showTyping && typingPill) typingPill.classList.add("show");
+              scheduleAutoFade(5500);
+              resolve(getNormalizedPos());
+            }, 105);
+          } else if (hoverEffect) {
+            pointerEl.classList.add("hovering");
+            setTimeout(() => {
+              if (pointerEl) pointerEl.classList.remove("hovering");
+              scheduleAutoFade(5500);
+              resolve(getNormalizedPos());
+            }, 95);
+          } else {
+            if (showTyping && typingPill) typingPill.classList.add("show");
+            scheduleAutoFade(5500);
+            resolve(getNormalizedPos());
+          }
+        };
+        rafId = requestAnimationFrame(step);
+      });
+    }
+
+    function setLiveActive(active, startCursor = null) {
+      const next = Boolean(active);
+      liveActive = next;
+      if (!enabled || !IS_TOP_FRAME) return;
+      if (next) {
+        if (!ensureMounted()) return;
+        seedFromNormalized(startCursor);
+        const alreadyShown =
+          pointerEl.classList.contains("visible") || pointerEl.classList.contains("standby");
+        if (!alreadyShown && !isVideoActivelyPlaying()) {
+          pointerEl.classList.remove("standby");
+          pointerEl.classList.add("visible");
+          scheduleAutoFade(5500);
+        }
+      } else {
+        scheduleAutoFade(1400);
+      }
+    }
+
+    function setBubbleAnchored(active, startCursor = null) {
+      bubbleAnchored = Boolean(active);
+      if (!enabled || !IS_TOP_FRAME) return;
+      if (bubbleAnchored) {
+        if (!ensureMounted()) return;
+        seedFromNormalized(startCursor);
+        cancelHide();
+        pointerEl.classList.remove("standby");
+        pointerEl.classList.add("visible");
+      } else {
+        scheduleAutoFade(3500);
+      }
+    }
+
+    function setTyping(active) {
+      if (typingPill) typingPill.classList.toggle("show", Boolean(active));
+      if (!active) scheduleAutoFade(5000);
+    }
+
+    function pulseAtCurrent() {
+      if (!enabled || !IS_TOP_FRAME || !pos.initialized || !layer) return;
+      spawnClickRipple(pos.x, pos.y);
+      scheduleAutoFade(5000);
+    }
+
+    function setEnabled(val) {
+      enabled = val !== false;
+      if (!enabled && host) {
+        cancelHide();
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        host.remove();
+        host = null;
+        shadow = null;
+        layer = null;
+        pointerEl = null;
+        typingPill = null;
+      }
+    }
+
+    function hideImmediate() {
+      cancelHide();
+      if (pointerEl) pointerEl.classList.remove("visible", "standby");
+      if (typingPill) typingPill.classList.remove("show");
+    }
+
+    function getScreenPos() {
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      if (pos.initialized) {
+        return { x: pos.x, y: pos.y, initialized: true };
+      }
+      return { x: Math.round(vw * 0.56), y: Math.round(vh * 0.24), initialized: false };
+    }
+
+    return {
+      moveTo,
+      setLiveActive,
+      setBubbleAnchored,
+      setTyping,
+      pulseAtCurrent,
+      setEnabled,
+      hideImmediate,
+      getNormalizedPos,
+      getScreenPos,
+      isEnabled: () => enabled
+    };
+  })();
+
+  // --- CapyPilot v2.0 Dynamic Island + Cursor-Anchored Translucent Comic Bubble ---
+  const CapyIsland = (() => {
+    let host = null;
+    let shadow = null;
+    let wrapEl = null;
+    let pillEl = null;
+    let statusDotEl = null;
+    let speechTextEl = null;
+    let waveBars = [];
+    let dropdownBtn = null;
+    let micBtn = null;
+    let micSvg = null;
+    let playStopBtn = null;
+    let playStopSvg = null;
+    let drawerEl = null;
+    let drawerInput = null;
+    let drawerSendBtn = null;
+    let closeIslandBtn = null;
+    let bubbleEl = null;
+    let bubbleTextEl = null;
+    let bubbleActionsEl = null;
+    let bubbleCloseBtn = null;
+    let bubbleTailEl = null;
+    let settingsBackdrop = null;
+    let settingsDrawer = null;
+    let settingsFrame = null;
+
+    let visible = false;
+    let drawerOpen = false;
+    let drawerCloseTimer = null;
+    let settingsOpen = false;
+    let offsetX = 0;
+    let topY = 4;
+    let islandWidth = 300;
+    let lastState = {
+      liveState: "idle",
+      muted: false,
+      userText: "",
+      statusHint: "",
+      audioLevel: 0,
+      modelBubble: null,
+      lang: "zh"
+    };
+
+    const SVG_MIC_ON = `<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>`;
+    const SVG_MIC_OFF = `<line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/>`;
+    const SVG_STOP_SQ = `<rect x="2" y="2" width="8" height="8" rx="1.4"/>`;
+    const SVG_PLAY_TRI = `<polygon points="3,1.5 10.5,6 3,10.5"/>`;
+
+    function clampIslandWidth(w) {
+      const n = Number(w);
+      if (!Number.isFinite(n)) return 300;
+      return Math.max(220, Math.min(460, Math.round(n)));
+    }
+
+    function ensureMounted() {
+      if (!IS_TOP_FRAME) return false;
+      if (host && host.isConnected && pillEl) return true;
+
+      const avatarUrl = chrome.runtime.getURL("assets/capybara.png");
+      host = document.createElement("div");
+      host.id = "capy-pilot-island-host";
+      Object.assign(host.style, {
+        position: "fixed",
+        inset: "0",
+        pointerEvents: "none",
+        zIndex: "2147483646"
+      });
+      shadow = host.attachShadow({ mode: "open" });
+      shadow.innerHTML = `
+        <style>
+          * { box-sizing: border-box; font-family: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+          .hidden { display: none !important; }
+          .island-wrap {
+            position: fixed;
+            top: 4px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            pointer-events: none;
+            z-index: 10;
+            transition: opacity 200ms ease;
+          }
+          .island-wrap.flip-up {
+            flex-direction: column-reverse;
+          }
+          .pill {
+            pointer-events: auto;
+            width: min(var(--capy-island-w, 300px), 92vw);
+            height: 36px;
+            display: flex;
+            align-items: center;
+            gap: 0;
+            padding: 0 0 0 6px;
+            border-radius: 999px;
+            border: 2.5px solid #2B1D14;
+            background: rgba(43, 29, 20, 0.94);
+            color: #FFF8EE;
+            box-shadow: 0 3px 0 rgba(43, 29, 20, 0.35), 0 8px 20px rgba(0, 0, 0, 0.22);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            user-select: none;
+            overflow: hidden;
+            cursor: grab;
+          }
+          .pill:active { cursor: grabbing; }
+          .pill-drag-zone {
+            flex: 1;
+            min-width: 0;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding-right: 8px;
+            pointer-events: none;
+          }
+          .avatar-wrap {
+            position: relative;
+            width: 24px;
+            height: 24px;
+            border-radius: 999px;
+            overflow: hidden;
+            border: 1.5px solid rgba(255, 248, 238, 0.8);
+            background: #C68B59;
+            flex-shrink: 0;
+          }
+          .avatar-wrap img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+          }
+          .status-dot {
+            position: absolute;
+            right: -1px;
+            bottom: -1px;
+            width: 8px;
+            height: 8px;
+            border-radius: 999px;
+            border: 1.5px solid #2B1D14;
+            background: #9CA3AF;
+          }
+          .status-dot.live { background: #34D399; }
+          .status-dot.busy { background: #FBBF24; }
+          .speech-text {
+            flex: 1;
+            min-width: 0;
+            font-size: 11px;
+            font-weight: 600;
+            line-height: 1.25;
+            color: rgba(255, 248, 238, 0.92);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            text-align: left;
+          }
+          .waves {
+            display: flex;
+            align-items: center;
+            gap: 2.5px;
+            height: 14px;
+            flex-shrink: 0;
+          }
+          .wave-bar {
+            width: 2.5px;
+            height: 12px;
+            border-radius: 99px;
+            background: #FF9F1C;
+            transform: scaleY(0.32);
+            transition: transform 90ms ease-out, opacity 150ms ease;
+          }
+          .pill.paused .wave-bar { opacity: 0.32; transform: scaleY(0.28) !important; }
+          .divider {
+            width: 1px;
+            height: 16px;
+            background: rgba(255, 248, 238, 0.24);
+            flex-shrink: 0;
+          }
+          .pill-actions {
+            display: flex;
+            align-items: stretch;
+            height: 100%;
+            flex-shrink: 0;
+            cursor: default;
+          }
+          .icon-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 100%;
+            border: none;
+            background: transparent;
+            color: #FFF8EE;
+            padding: 0;
+            border-radius: 4px;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background 140ms ease, opacity 140ms ease, transform 160ms ease, color 140ms ease;
+          }
+          .icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+          .icon-btn:active:not(:disabled) svg { transform: scale(0.88); }
+          .icon-btn:disabled {
+            color: #8C8178;
+            opacity: 0.36;
+            cursor: not-allowed;
+          }
+          .dropdown-btn svg {
+            transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+          }
+          .dropdown-btn.open svg {
+            transform: rotate(180deg);
+          }
+          .play-stop-btn {
+            width: 36px;
+            height: 100%;
+            border: none;
+            border-radius: 0 999px 999px 0;
+            background: transparent;
+            color: #FFF8EE;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            padding: 0 5px 0 2px;
+            flex-shrink: 0;
+            transition: background 140ms ease;
+          }
+          .play-stop-ring {
+            width: 22px;
+            height: 22px;
+            border-radius: 999px;
+            border: 1.6px solid rgba(255, 248, 238, 0.85);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 100ms ease, background 140ms ease;
+          }
+          .play-stop-btn:hover { background: rgba(255, 255, 255, 0.14); }
+          .play-stop-btn:active .play-stop-ring { transform: scale(0.9); }
+
+          .drawer {
+            pointer-events: auto;
+            margin-top: 6px;
+            width: min(max(var(--capy-island-w, 300px), 288px), 92vw);
+            border-radius: 18px;
+            border: 2.5px solid #2B1D14;
+            background: rgba(255, 248, 238, 0.88);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            color: #2B1D14;
+            padding: 10px 10px 6px;
+            box-shadow: 4px 4px 0 rgba(43, 29, 20, 0.85);
+            transform-origin: top center;
+            animation: capyPop 210ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+          }
+          .drawer.closing {
+            pointer-events: none;
+            animation: capyPopOut 210ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+          }
+          .island-wrap.flip-up .drawer {
+            margin-top: 0;
+            margin-bottom: 6px;
+            transform-origin: bottom center;
+            animation: capyPopUp 210ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+          }
+          .island-wrap.flip-up .drawer.closing {
+            animation: capyPopUpOut 210ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+          }
+          .input-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+          }
+          .drawer-input {
+            flex: 1;
+            min-width: 0;
+            border: 2px solid #2B1D14;
+            border-radius: 11px;
+            background: rgba(255, 255, 255, 0.92);
+            color: #2B1D14;
+            font-size: 12px;
+            padding: 6px 9px;
+            outline: none;
+          }
+          .drawer-send {
+            border: 2px solid #2B1D14;
+            border-radius: 11px;
+            background: #C68B59;
+            color: #FFFFFF;
+            font-size: 12px;
+            font-weight: 800;
+            padding: 6px 11px;
+            cursor: pointer;
+            white-space: nowrap;
+          }
+          .drawer-send:hover { filter: brightness(1.06); }
+          .drawer-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 6px;
+          }
+          .drawer-icon-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: none;
+            background: transparent;
+            color: #2B1D14;
+            padding: 5px 8px;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: background 140ms ease, color 140ms ease;
+          }
+          .drawer-icon-btn:hover { background: rgba(43, 29, 20, 0.1); }
+          .drawer-icon-btn.close-island:hover { background: rgba(185, 28, 28, 0.12); color: #B91C1C; }
+
+          .comic-bubble {
+            pointer-events: auto;
+            position: fixed;
+            max-width: 268px;
+            min-width: 170px;
+            border-radius: 20px;
+            border: 2.5px solid #2B1D14;
+            background: rgba(255, 248, 238, 0.84);
+            backdrop-filter: blur(11px);
+            -webkit-backdrop-filter: blur(11px);
+            color: #2B1D14;
+            padding: 10px 12px;
+            box-shadow: 4px 4px 0 rgba(43, 29, 20, 0.82);
+            z-index: 12;
+            animation: capyPop 230ms cubic-bezier(0.34, 1.56, 0.64, 1);
+          }
+          .comic-bubble.error {
+            border-color: #B91C1C;
+            background: rgba(254, 242, 242, 0.9);
+          }
+          .bubble-tail {
+            position: absolute;
+            width: 22px;
+            height: 13px;
+            pointer-events: none;
+          }
+          .bubble-head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 8px;
+          }
+          .bubble-text {
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1.45;
+            max-height: 175px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+          }
+          .bubble-close {
+            border: none;
+            background: transparent;
+            color: rgba(43, 29, 20, 0.6);
+            font-size: 13px;
+            font-weight: 800;
+            line-height: 1;
+            padding: 2px 4px;
+            border-radius: 6px;
+            cursor: pointer;
+            flex-shrink: 0;
+          }
+          .bubble-close:hover { background: rgba(43, 29, 20, 0.1); color: #2B1D14; }
+          .bubble-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 6px;
+            margin-top: 8px;
+          }
+          .b-btn {
+            border-radius: 999px;
+            border: 2px solid #2B1D14;
+            font-size: 11.5px;
+            font-weight: 800;
+            padding: 4px 11px;
+            cursor: pointer;
+          }
+          .b-btn.skip { background: rgba(255, 255, 255, 0.88); color: #2B1D14; }
+          .b-btn.ok { background: #FF9F1C; color: #2B1D14; }
+          .b-btn:hover { filter: brightness(1.04); }
+
+          /* Right-edge Settings Slide-in Drawer (fallback when browser blocks cross-process sidePanel.open) */
+          .settings-backdrop {
+            pointer-events: auto;
+            position: fixed;
+            inset: 0;
+            background: rgba(24, 24, 27, 0.18);
+            z-index: 20;
+          }
+          .settings-drawer {
+            pointer-events: auto;
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            width: 360px;
+            max-width: 92vw;
+            background: #FFFDF7;
+            border-left: 3px solid #2B1D14;
+            box-shadow: -6px 0 24px rgba(0, 0, 0, 0.22);
+            z-index: 21;
+            display: flex;
+            flex-direction: column;
+            animation: slideLeft 220ms cubic-bezier(0.22, 1, 0.36, 1);
+          }
+          .settings-frame {
+            width: 100%;
+            height: 100%;
+            border: none;
+            display: block;
+          }
+          @keyframes capyPop {
+            0% { transform: scale(0.75) translateY(-6px); opacity: 0; }
+            72% { transform: scale(1.03) translateY(1px); opacity: 1; }
+            100% { transform: scale(1) translateY(0); opacity: 1; }
+          }
+          @keyframes capyPopOut {
+            0% { transform: scale(1) translateY(0); opacity: 1; }
+            28% { transform: scale(1.03) translateY(2px); opacity: 1; }
+            100% { transform: scale(0.74) translateY(-6px); opacity: 0; }
+          }
+          @keyframes capyPopUp {
+            0% { transform: scale(0.75) translateY(6px); opacity: 0; }
+            72% { transform: scale(1.03) translateY(-1px); opacity: 1; }
+            100% { transform: scale(1) translateY(0); opacity: 1; }
+          }
+          @keyframes capyPopUpOut {
+            0% { transform: scale(1) translateY(0); opacity: 1; }
+            28% { transform: scale(1.03) translateY(-2px); opacity: 1; }
+            100% { transform: scale(0.74) translateY(6px); opacity: 0; }
+          }
+          @keyframes slideLeft {
+            0% { transform: translateX(100%); }
+            100% { transform: translateX(0); }
+          }
+        </style>
+
+        <div class="island-wrap hidden" id="wrap">
+          <div class="pill paused" id="pill">
+            <div class="pill-drag-zone">
+              <span class="avatar-wrap">
+                <img src="${avatarUrl}" alt="CapyPilot" />
+                <span class="status-dot" id="statusDot"></span>
+              </span>
+              <span class="speech-text" id="speechText">CapyPilot</span>
+              <span class="waves" id="waves">
+                <span class="wave-bar"></span>
+                <span class="wave-bar"></span>
+                <span class="wave-bar"></span>
+                <span class="wave-bar"></span>
+              </span>
+            </div>
+            <span class="divider"></span>
+            <div class="pill-actions">
+              <button type="button" class="icon-btn dropdown-btn" id="dropdownBtn" aria-label="Expand menu">
+                <svg width="13" height="8" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="2 2 8 8 14 2"/>
+                </svg>
+              </button>
+              <button type="button" class="icon-btn" id="micBtn" aria-label="Mute">
+                <svg id="micSvg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${SVG_MIC_ON}</svg>
+              </button>
+              <button type="button" class="play-stop-btn" id="playStopBtn" aria-label="Start or Pause Live">
+                <span class="play-stop-ring">
+                  <svg id="playStopSvg" width="9" height="9" viewBox="0 0 12 12" fill="currentColor">${SVG_PLAY_TRI}</svg>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="drawer hidden" id="drawer">
+            <div class="input-row">
+              <input id="drawerInput" class="drawer-input" type="text" placeholder="输入指令…" />
+              <button id="drawerSend" type="button" class="drawer-send">发送</button>
+            </div>
+            <div class="drawer-footer">
+              <button id="settingsBtn" type="button" class="drawer-icon-btn" aria-label="Settings">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="3"/>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+              </button>
+              <button id="collapseBtn" type="button" class="drawer-icon-btn" aria-label="Collapse">
+                <svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="2 8 8 2 14 8"/>
+                </svg>
+              </button>
+              <button id="closeIslandBtn" type="button" class="drawer-icon-btn close-island" aria-label="Hide Dynamic Island" title="关闭灵动岛">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+                  <line x1="3.5" y1="3.5" x2="12.5" y2="12.5"/>
+                  <line x1="12.5" y1="3.5" x2="3.5" y2="12.5"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="comic-bubble hidden" id="comicBubble">
+          <svg class="bubble-tail" id="bubbleTail" viewBox="0 0 24 14" fill="none">
+            <path d="M2 14 C6 8, 12 4, 18 1 C17 7, 17 10, 20 14" fill="rgba(255,248,238,0.88)" stroke="#2B1D14" stroke-width="2.5" stroke-linejoin="round"/>
+          </svg>
+          <div class="bubble-head">
+            <div class="bubble-text" id="bubbleText"></div>
+            <button type="button" class="bubble-close" id="bubbleClose">✕</button>
+          </div>
+          <div class="bubble-actions hidden" id="bubbleActions">
+            <button type="button" class="b-btn skip" id="bubbleSkip">跳过</button>
+            <button type="button" class="b-btn ok" id="bubbleOk">继续</button>
+          </div>
+        </div>
+
+        <div class="settings-backdrop hidden" id="settingsBackdrop"></div>
+        <div class="settings-drawer hidden" id="settingsDrawer">
+          <iframe class="settings-frame" id="settingsFrame"></iframe>
+        </div>
+      `;
+
+      wrapEl = shadow.getElementById("wrap");
+      pillEl = shadow.getElementById("pill");
+      statusDotEl = shadow.getElementById("statusDot");
+      speechTextEl = shadow.getElementById("speechText");
+      waveBars = Array.from(shadow.querySelectorAll(".wave-bar"));
+      dropdownBtn = shadow.getElementById("dropdownBtn");
+      micBtn = shadow.getElementById("micBtn");
+      micSvg = shadow.getElementById("micSvg");
+      playStopBtn = shadow.getElementById("playStopBtn");
+      playStopSvg = shadow.getElementById("playStopSvg");
+      drawerEl = shadow.getElementById("drawer");
+      drawerInput = shadow.getElementById("drawerInput");
+      drawerSendBtn = shadow.getElementById("drawerSend");
+      closeIslandBtn = shadow.getElementById("closeIslandBtn");
+      bubbleEl = shadow.getElementById("comicBubble");
+      bubbleTextEl = shadow.getElementById("bubbleText");
+      bubbleActionsEl = shadow.getElementById("bubbleActions");
+      bubbleCloseBtn = shadow.getElementById("bubbleClose");
+      bubbleTailEl = shadow.getElementById("bubbleTail");
+      settingsBackdrop = shadow.getElementById("settingsBackdrop");
+      settingsDrawer = shadow.getElementById("settingsDrawer");
+      settingsFrame = shadow.getElementById("settingsFrame");
+
+      // Full-screen 2D drag anywhere on pill except the right-side .pill-actions button strip
+      let dragActive = false;
+      let dragged = false;
+      let dragStartX = 0;
+      let dragStartY = 0;
+      let dragBaseX = 0;
+      let dragBaseY = 4;
+
+      pillEl.addEventListener("pointerdown", (ev) => {
+        if (ev.target.closest(".pill-actions, #dropdownBtn, #micBtn, #playStopBtn")) return;
+        dragActive = true;
+        dragged = false;
+        dragStartX = ev.clientX;
+        dragStartY = ev.clientY;
+        dragBaseX = offsetX;
+        dragBaseY = topY;
+        pillEl.setPointerCapture?.(ev.pointerId);
+      });
+      pillEl.addEventListener("pointermove", (ev) => {
+        if (!dragActive) return;
+        const dx = ev.clientX - dragStartX;
+        const dy = ev.clientY - dragStartY;
+        if (Math.hypot(dx, dy) > 3) dragged = true;
+        if (dragged) {
+          offsetX = dragBaseX + dx;
+          topY = dragBaseY + dy;
+          applyPosition();
+        }
+      });
+      pillEl.addEventListener("pointerup", () => {
+        if (!dragActive) return;
+        dragActive = false;
+        if (dragged) {
+          chrome.runtime.sendMessage({ type: "BG_ISLAND_SAVE_POS", offsetX, topY }).catch(() => {});
+        }
+      });
+      pillEl.addEventListener("pointercancel", () => {
+        dragActive = false;
+      });
+
+      window.addEventListener(
+        "resize",
+        () => {
+          if (visible && wrapEl) applyPosition();
+        },
+        { passive: true }
+      );
+
+      dropdownBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        setDrawerOpen(!drawerOpen);
+      });
+
+      micBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (micBtn.disabled) return;
+        chrome.runtime.sendMessage({ type: "BG_ISLAND_TOGGLE_MUTE" }).catch(() => {});
+      });
+
+      playStopBtn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const res = await chrome.runtime.sendMessage({ type: "BG_ISLAND_TOGGLE_LIVE" }).catch(() => null);
+        if (res && res.needsApiKey) {
+          openSettings();
+        }
+      });
+
+      const sendDrawerText = async () => {
+        const text = (drawerInput.value || "").trim();
+        if (!text) return;
+        drawerInput.value = "";
+        setDrawerOpen(false);
+        const res = await chrome.runtime.sendMessage({ type: "BG_ISLAND_SEND_TEXT", text }).catch(() => null);
+        if (res && res.needsApiKey) {
+          openSettings();
+        }
+      };
+
+      drawerSendBtn.addEventListener("click", sendDrawerText);
+      drawerInput.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          sendDrawerText();
+        } else if (ev.key === "Escape") {
+          setDrawerOpen(false);
+        }
+      });
+
+      shadow.getElementById("collapseBtn").addEventListener("click", () => setDrawerOpen(false));
+      shadow.getElementById("settingsBtn").addEventListener("click", () => {
+        setDrawerOpen(false);
+        openSettings();
+      });
+      closeIslandBtn.addEventListener("click", () => {
+        setDrawerOpen(false);
+        closeSettingsDrawer();
+        chrome.runtime.sendMessage({ type: "BG_ISLAND_HIDE" }).catch(() => {});
+      });
+
+      bubbleCloseBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({ type: "BG_ISLAND_DISMISS_BUBBLE" }).catch(() => {});
+      });
+      shadow.getElementById("bubbleSkip").addEventListener("click", () => {
+        chrome.runtime.sendMessage({ type: "BG_ISLAND_RESOLVE_CONFIRM", approved: false }).catch(() => {});
+      });
+      shadow.getElementById("bubbleOk").addEventListener("click", () => {
+        chrome.runtime.sendMessage({ type: "BG_ISLAND_RESOLVE_CONFIRM", approved: true }).catch(() => {});
+      });
+
+      settingsBackdrop.addEventListener("click", closeSettingsDrawer);
+      window.addEventListener("message", (ev) => {
+        if (ev && ev.data && ev.data.type === "CAPYPILOT_CLOSE_SETTINGS_DRAWER") {
+          closeSettingsDrawer();
+        }
+      });
+
+      (document.documentElement || document.body).appendChild(host);
+      return true;
+    }
+
+    function applyWidth() {
+      if (!wrapEl) return;
+      wrapEl.style.setProperty("--capy-island-w", `${islandWidth}px`);
+    }
+
+    function applyPosition() {
+      if (!wrapEl) return;
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      const pillW = Math.min(islandWidth, Math.round(vw * 0.92));
+      const pillH = (pillEl && pillEl.offsetHeight) || 36;
+      const maxX = Math.max(0, Math.round(vw / 2 - pillW / 2 - 8));
+      offsetX = Math.max(-maxX, Math.min(maxX, Math.round(offsetX)));
+      topY = Math.max(4, Math.min(Math.max(4, vh - pillH - 8), Math.round(topY)));
+
+      const flipUp = topY > vh - 165;
+      wrapEl.classList.toggle("flip-up", flipUp);
+      if (flipUp) {
+        wrapEl.style.top = "auto";
+        wrapEl.style.bottom = `${Math.max(4, vh - topY - pillH)}px`;
+      } else {
+        wrapEl.style.bottom = "auto";
+        wrapEl.style.top = `${topY}px`;
+      }
+      wrapEl.style.transform = `translateX(calc(-50% + ${offsetX}px))`;
+    }
+
+    function setDrawerOpen(open) {
+      const next = Boolean(open);
+      if (drawerCloseTimer) {
+        clearTimeout(drawerCloseTimer);
+        drawerCloseTimer = null;
+      }
+      drawerOpen = next;
+      if (dropdownBtn) dropdownBtn.classList.toggle("open", next);
+      if (!drawerEl) return;
+
+      if (next) {
+        drawerEl.classList.remove("closing", "hidden");
+        // Re-trigger spring pop-in cleanly if reopened mid-close
+        void drawerEl.offsetWidth;
+        if (drawerInput) {
+          setTimeout(() => drawerInput.focus(), 40);
+        }
+      } else if (!drawerEl.classList.contains("hidden")) {
+        drawerEl.classList.add("closing");
+        const finishClose = () => {
+          if (drawerCloseTimer) {
+            clearTimeout(drawerCloseTimer);
+            drawerCloseTimer = null;
+          }
+          if (!drawerOpen && drawerEl) {
+            drawerEl.classList.add("hidden");
+            drawerEl.classList.remove("closing");
+          }
+        };
+        drawerEl.addEventListener("animationend", finishClose, { once: true });
+        drawerCloseTimer = setTimeout(finishClose, 240);
+      }
+    }
+
+    async function openSettings() {
+      const res = await chrome.runtime.sendMessage({ type: "BG_ISLAND_OPEN_SETTINGS" }).catch(() => null);
+      if (res && res.openedNativeSidePanel) return;
+      // Seamless fallback: slide in our full Settings page on the right edge without squishing webpage
+      if (!ensureMounted()) return;
+      settingsOpen = true;
+      const targetUrl = chrome.runtime.getURL("sidepanel.html?embedded=1");
+      if (settingsFrame.src !== targetUrl) {
+        settingsFrame.src = targetUrl;
+      }
+      settingsBackdrop.classList.remove("hidden");
+      settingsDrawer.classList.remove("hidden");
+    }
+
+    function closeSettingsDrawer() {
+      settingsOpen = false;
+      if (settingsBackdrop) settingsBackdrop.classList.add("hidden");
+      if (settingsDrawer) settingsDrawer.classList.add("hidden");
+    }
+
+    function positionBubbleNearCursor() {
+      if (!bubbleEl) return;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      const cpos = CapyCursor.getScreenPos();
+      const bw = 264;
+      const bh = Math.min(240, bubbleEl.offsetHeight || 110);
+
+      // Anchor near cursor stop point; flip gracefully near viewport edges
+      let left = cpos.x - bw + 34;
+      let tailRight = true;
+      if (left < 12) {
+        left = Math.min(vw - bw - 12, Math.max(12, cpos.x - 24));
+        tailRight = false;
+      }
+      let top = cpos.y + 34;
+      let tailTop = true;
+      if (top + bh > vh - 14) {
+        top = Math.max(54, cpos.y - bh - 18);
+        tailTop = false;
+      }
+      bubbleEl.style.left = `${Math.round(left)}px`;
+      bubbleEl.style.top = `${Math.round(top)}px`;
+
+      if (bubbleTailEl) {
+        bubbleTailEl.style.top = tailTop ? "-12px" : "auto";
+        bubbleTailEl.style.bottom = tailTop ? "auto" : "-12px";
+        bubbleTailEl.style.right = tailRight ? "22px" : "auto";
+        bubbleTailEl.style.left = tailRight ? "auto" : "22px";
+        bubbleTailEl.style.transform = `${tailTop ? "" : "scaleY(-1)"} ${tailRight ? "" : "scaleX(-1)"}`.trim();
+      }
+    }
+
+    function update({ visible: nextVis, offsetX: nextOffX, topY: nextTopY, width: nextWidth, state, cursorPos, showCursor, openDrawer }) {
+      if (!IS_TOP_FRAME) return;
+      if (typeof showCursor === "boolean") CapyCursor.setEnabled(showCursor);
+      if (typeof nextVis === "boolean") visible = nextVis;
+      if (Number.isFinite(nextOffX)) offsetX = nextOffX;
+      if (Number.isFinite(nextTopY)) topY = nextTopY;
+      if (Number.isFinite(nextWidth)) islandWidth = clampIslandWidth(nextWidth);
+      if (state && typeof state === "object") {
+        lastState = { ...lastState, ...state };
+      }
+
+      if (!visible) {
+        if (wrapEl) wrapEl.classList.add("hidden");
+        if (drawerEl) {
+          drawerEl.classList.add("hidden");
+          drawerEl.classList.remove("closing");
+        }
+        drawerOpen = false;
+        if (dropdownBtn) dropdownBtn.classList.remove("open");
+        if (bubbleEl) bubbleEl.classList.add("hidden");
+        closeSettingsDrawer();
+        CapyCursor.setBubbleAnchored(false);
+        CapyCursor.setLiveActive(false);
+        CapyCursor.hideImmediate();
+        return;
+      }
+
+      if (!ensureMounted()) return;
+      wrapEl.classList.remove("hidden");
+      applyWidth();
+      applyPosition();
+      if (openDrawer && !drawerOpen) {
+        setDrawerOpen(true);
+      }
+
+      const isEn = lastState.lang === "en";
+      const liveState = lastState.liveState || "idle";
+      const isRunning =
+        liveState === "live" || liveState === "connecting" || liveState === "reconnecting" || liveState === "working";
+      const isMuted = Boolean(lastState.muted);
+
+      CapyCursor.setLiveActive(isRunning, cursorPos || null);
+
+      pillEl.classList.toggle("paused", !isRunning || isMuted);
+      statusDotEl.className = `status-dot ${
+        liveState === "live" ? "live" : isRunning ? "busy" : ""
+      }`;
+
+      // Inline speech text directly inside the Dynamic Island pill
+      const displayText =
+        lastState.userText ||
+        lastState.statusHint ||
+        (liveState === "live"
+          ? "CapyPilot"
+          : liveState === "idle"
+            ? isEn
+              ? "Paused"
+              : "已暂停"
+            : "CapyPilot");
+      speechTextEl.textContent = displayText;
+
+      // Update wave bars smoothly from audio level
+      const lvl = isRunning && !isMuted ? Math.max(0.18, Math.min(1, lastState.audioLevel || 0.22)) : 0.25;
+      const weights = [0.72, 1.0, 0.64, 0.88];
+      waveBars.forEach((bar, i) => {
+        const jitter = isRunning && !isMuted ? 0.82 + ((Date.now() / 130 + i * 1.7) % 1) * 0.36 : 1;
+        bar.style.transform = `scaleY(${Math.max(0.25, Math.min(1.15, lvl * weights[i] * jitter)).toFixed(2)})`;
+      });
+
+      // When paused, grey out Mic and disable clicking it
+      micBtn.disabled = !isRunning;
+      micSvg.innerHTML = !isRunning ? SVG_MIC_ON : isMuted ? SVG_MIC_OFF : SVG_MIC_ON;
+      micBtn.style.opacity = !isRunning ? "" : isMuted ? "0.48" : "1";
+      playStopSvg.innerHTML = isRunning ? SVG_STOP_SQ : SVG_PLAY_TRI;
+
+      // Bilingual drawer placeholders & tooltips
+      drawerInput.placeholder = isEn ? "Type a command…" : "输入指令…";
+      drawerSendBtn.textContent = isEn ? "Send" : "发送";
+      if (closeIslandBtn) closeIslandBtn.title = isEn ? "Hide Dynamic Island" : "关闭灵动岛";
+
+      // Cursor-anchored semi-transparent comic speech bubble (ONLY on questions / confirmations / errors)
+      const mb = lastState.modelBubble;
+      if (mb && mb.text) {
+        const wasHidden = bubbleEl.classList.contains("hidden");
+        CapyCursor.setBubbleAnchored(true, cursorPos || null);
+        bubbleEl.classList.toggle("error", mb.kind === "error");
+        bubbleTextEl.textContent = mb.text;
+        const isConfirm = mb.kind === "confirm";
+        bubbleActionsEl.classList.toggle("hidden", !isConfirm);
+        bubbleCloseBtn.classList.toggle("hidden", isConfirm);
+        if (isConfirm) {
+          shadow.getElementById("bubbleSkip").textContent = isEn ? "Skip" : "跳过";
+          shadow.getElementById("bubbleOk").textContent = isEn ? "Continue" : "继续";
+        }
+        bubbleEl.classList.remove("hidden");
+        if (wasHidden) {
+          positionBubbleNearCursor();
+        }
+      } else {
+        bubbleEl.classList.add("hidden");
+        CapyCursor.setBubbleAnchored(false);
+      }
+    }
+
+    return { update, openSettings, closeSettingsDrawer };
+  })();
+
+  // Hydrate Dynamic Island state automatically on every webpage load
+  if (IS_TOP_FRAME) {
+    chrome.runtime
+      ?.sendMessage?.({ type: "BG_ISLAND_GET_STATE" })
+      ?.then?.((res) => {
+        if (res && res.ok && res.visible) {
+          CapyIsland.update({
+            visible: res.visible,
+            offsetX: res.offsetX,
+            topY: res.topY,
+            width: res.width,
+            state: res.state,
+            cursorPos: res.cursorPos,
+            showCursor: res.showCursor
+          });
+        }
+      })
+      ?.catch?.(() => {});
+  }
+
+  // Hydrate initial virtual cursor preference from chrome.storage.local
+  try {
+    chrome.storage?.local?.get(["capyPilotConfig"], (res) => {
+      const cfg = res && res.capyPilotConfig;
+      if (cfg && typeof cfg.showVirtualCursor === "boolean") {
+        CapyCursor.setEnabled(cfg.showVirtualCursor);
+      }
+    });
+  } catch (_) {}
 
   // --- Visual Highlight Overlay ---
   let overlayFadeTimer = null;
@@ -555,7 +1996,7 @@
         position: "fixed",
         inset: "0",
         pointerEvents: "none",
-        zIndex: "2147483647",
+        zIndex: "2147483646",
         opacity: "1",
         transition: "opacity 220ms ease"
       });
@@ -585,7 +2026,7 @@
     }
   }
 
-  function scheduleOverlayAutoHide(delayMs = 1300) {
+  function scheduleOverlayAutoHide(delayMs = 1100) {
     if (overlaySticky) return;
     cancelOverlayTimers();
     overlayFadeTimer = setTimeout(() => {
@@ -601,7 +2042,9 @@
   window.addEventListener(
     "pointerdown",
     (ev) => {
-      if (ev.isTrusted && !overlaySticky) clearOverlay();
+      if (ev.isTrusted && !overlaySticky) {
+        clearOverlay();
+      }
     },
     { capture: true, passive: true }
   );
@@ -613,7 +2056,7 @@
     { passive: true }
   );
 
-  function showHighlight(el, caption, color = "#FACC15", offsetX = 0, offsetY = 0, { sticky = false, autoHideMs = 1800 } = {}) {
+  function showHighlight(el, caption, color = "#C68B59", offsetX = 0, offsetY = 0, { sticky = false, autoHideMs = 950 } = {}) {
     cancelOverlayTimers();
     overlaySticky = Boolean(sticky);
     const root = getOverlayRoot();
@@ -628,101 +2071,107 @@
     const box = document.createElement("div");
     Object.assign(box.style, {
       position: "fixed",
-      left: `${Math.max(0, left - 4)}px`,
-      top: `${Math.max(0, top - 4)}px`,
-      width: `${Math.max(14, rawRect.width + 8)}px`,
-      height: `${Math.max(14, rawRect.height + 8)}px`,
-      border: "2.5px solid #18181B",
+      left: `${Math.max(0, left - 3)}px`,
+      top: `${Math.max(0, top - 3)}px`,
+      width: `${Math.max(14, rawRect.width + 6)}px`,
+      height: `${Math.max(14, rawRect.height + 6)}px`,
+      border: sticky ? "2.5px solid #18181B" : "2px solid #C68B59",
       borderRadius: "10px",
-      background: "rgba(250, 204, 21, 0.22)",
-      boxShadow: "3px 3px 0 #18181B",
+      background: sticky ? "rgba(250, 204, 21, 0.22)" : "rgba(198, 139, 89, 0.12)",
+      boxShadow: sticky ? "3px 3px 0 #18181B" : "0 0 0 2px rgba(43, 29, 20, 0.18)",
       transition: "all 120ms ease"
     });
-
-    const tag = document.createElement("div");
-    tag.textContent = `CapyPilot · ${caption}`;
-    Object.assign(tag.style, {
-      position: "fixed",
-      left: `${Math.max(8, Math.min(window.innerWidth - 240, left))}px`,
-      top: `${top > 38 ? top - 34 : Math.min(window.innerHeight - 36, bottom + 8)}px`,
-      background: color === "#f59e0b" ? "#FEF08A" : color === "#8b5cf6" ? "#DBEAFE" : "#FACC15",
-      color: "#18181B",
-      fontSize: "12px",
-      fontWeight: "800",
-      fontFamily: '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
-      padding: "4px 10px",
-      borderRadius: "999px",
-      border: "2px solid #18181B",
-      boxShadow: "2px 2px 0 #18181B",
-      whiteSpace: "nowrap",
-      maxWidth: "280px",
-      overflow: "hidden",
-      textOverflow: "ellipsis"
-    });
-
     root.appendChild(box);
-    root.appendChild(tag);
+
+    // Only show text pill for sticky confirmations or when virtual cursor is disabled
+    if (sticky || !CapyCursor.isEnabled()) {
+      const tag = document.createElement("div");
+      tag.textContent = `CapyPilot · ${caption}`;
+      Object.assign(tag.style, {
+        position: "fixed",
+        left: `${Math.max(8, Math.min(window.innerWidth - 240, left))}px`,
+        top: `${top > 38 ? top - 34 : Math.min(window.innerHeight - 36, bottom + 8)}px`,
+        background: color === "#f59e0b" ? "#FEF08A" : color === "#8b5cf6" ? "#DBEAFE" : "#FACC15",
+        color: "#18181B",
+        fontSize: "12px",
+        fontWeight: "800",
+        fontFamily: '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+        padding: "4px 10px",
+        borderRadius: "999px",
+        border: "2px solid #18181B",
+        boxShadow: "2px 2px 0 #18181B",
+        whiteSpace: "nowrap",
+        maxWidth: "280px",
+        overflow: "hidden",
+        textOverflow: "ellipsis"
+      });
+      root.appendChild(tag);
+    }
+
     if (!overlaySticky) {
       scheduleOverlayAutoHide(autoHideMs);
     }
   }
 
-  function showPointHighlight(px, py, caption, color = "#FACC15", { sticky = false, autoHideMs = 1800 } = {}) {
+  function showPointHighlight(px, py, caption, color = "#C68B59", { sticky = false, autoHideMs = 950 } = {}) {
     cancelOverlayTimers();
     overlaySticky = Boolean(sticky);
     const root = getOverlayRoot();
     root.style.opacity = "1";
     root.innerHTML = "";
 
-    const ring = document.createElement("div");
-    Object.assign(ring.style, {
-      position: "fixed",
-      left: `${Math.max(0, px - 15)}px`,
-      top: `${Math.max(0, py - 15)}px`,
-      width: "30px",
-      height: "30px",
-      borderRadius: "50%",
-      border: "2.5px solid #18181B",
-      background: "rgba(250, 204, 21, 0.35)",
-      boxShadow: "2.5px 2.5px 0 #18181B"
-    });
+    if (sticky || !CapyCursor.isEnabled()) {
+      const ring = document.createElement("div");
+      Object.assign(ring.style, {
+        position: "fixed",
+        left: `${Math.max(0, px - 15)}px`,
+        top: `${Math.max(0, py - 15)}px`,
+        width: "30px",
+        height: "30px",
+        borderRadius: "50%",
+        border: "2.5px solid #18181B",
+        background: "rgba(250, 204, 21, 0.35)",
+        boxShadow: "2.5px 2.5px 0 #18181B"
+      });
 
-    const dot = document.createElement("div");
-    Object.assign(dot.style, {
-      position: "fixed",
-      left: `${Math.max(0, px - 4)}px`,
-      top: `${Math.max(0, py - 4)}px`,
-      width: "8px",
-      height: "8px",
-      borderRadius: "50%",
-      background: "#EF4444",
-      border: "1.5px solid #18181B"
-    });
+      const dot = document.createElement("div");
+      Object.assign(dot.style, {
+        position: "fixed",
+        left: `${Math.max(0, px - 4)}px`,
+        top: `${Math.max(0, py - 4)}px`,
+        width: "8px",
+        height: "8px",
+        borderRadius: "50%",
+        background: "#EF4444",
+        border: "1.5px solid #18181B"
+      });
 
-    const tag = document.createElement("div");
-    tag.textContent = `CapyPilot · ${caption}`;
-    Object.assign(tag.style, {
-      position: "fixed",
-      left: `${Math.max(8, Math.min(window.innerWidth - 240, px - 12))}px`,
-      top: `${py > 44 ? py - 40 : Math.min(window.innerHeight - 36, py + 20)}px`,
-      background: color === "#f59e0b" ? "#FEF08A" : "#FACC15",
-      color: "#18181B",
-      fontSize: "12px",
-      fontWeight: "800",
-      fontFamily: '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
-      padding: "4px 10px",
-      borderRadius: "999px",
-      border: "2px solid #18181B",
-      boxShadow: "2px 2px 0 #18181B",
-      whiteSpace: "nowrap",
-      maxWidth: "280px",
-      overflow: "hidden",
-      textOverflow: "ellipsis"
-    });
+      const tag = document.createElement("div");
+      tag.textContent = `CapyPilot · ${caption}`;
+      Object.assign(tag.style, {
+        position: "fixed",
+        left: `${Math.max(8, Math.min(window.innerWidth - 240, px - 12))}px`,
+        top: `${py > 44 ? py - 40 : Math.min(window.innerHeight - 36, py + 20)}px`,
+        background: color === "#f59e0b" ? "#FEF08A" : "#FACC15",
+        color: "#18181B",
+        fontSize: "12px",
+        fontWeight: "800",
+        fontFamily: '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+        padding: "4px 10px",
+        borderRadius: "999px",
+        border: "2px solid #18181B",
+        boxShadow: "2px 2px 0 #18181B",
+        whiteSpace: "nowrap",
+        maxWidth: "280px",
+        overflow: "hidden",
+        textOverflow: "ellipsis"
+      });
 
-    root.appendChild(ring);
-    root.appendChild(dot);
-    root.appendChild(tag);
+      root.appendChild(ring);
+      root.appendChild(dot);
+      root.appendChild(tag);
+    }
+
     if (!overlaySticky) {
       scheduleOverlayAutoHide(autoHideMs);
     }
@@ -962,9 +2411,68 @@
 
   let activeLang = "zh";
 
+  function isLikelySearchInput(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const type = String(el.getAttribute("type") || "").toLowerCase();
+    const role = String(el.getAttribute("role") || "").toLowerCase();
+    const name = `${el.getAttribute("name") || ""} ${el.id || ""} ${el.getAttribute("placeholder") || ""} ${el.getAttribute("aria-label") || ""}`;
+    if (type === "search" || role === "combobox" || el.hasAttribute("aria-autocomplete")) return true;
+    if (/search|query|keyword|搜索|搜一下|查找/i.test(name)) return true;
+    return Boolean(el.closest && el.closest("ytd-searchbox, [role='search'], form[action*='search']"));
+  }
+
+  async function tidySearchDropdownAfterSubmit(el) {
+    if (!IS_TOP_FRAME) return false;
+    const dropdownVisible = () => Boolean(findVisibleSearchDropdown());
+    const stillFocused = document.activeElement === el && isLikelySearchInput(el);
+    if (!dropdownVisible() && !stillFocused) return false;
+
+    // Step 1: Collapse suggestions cleanly via blur + Escape (keeps search keywords intact!)
+    try {
+      const win = getElWindow(el || document.body);
+      const KeyEvt = win.KeyboardEvent || KeyboardEvent;
+      if (el && el.isConnected) {
+        el.dispatchEvent(new KeyEvt("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+        el.dispatchEvent(new KeyEvt("keyup", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+        el.blur?.();
+      }
+      document.dispatchEvent(new KeyEvt("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    } catch (_) {}
+
+    await new Promise((r) => setTimeout(r, 150));
+    if (!dropdownVisible()) return true;
+
+    // Step 2: If suggestion listbox is still open (e.g. YouTube), glide CapyCursor to safe non-interactive margin and click
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const candidates = [
+      { x: Math.round(vw * 0.94), y: Math.min(96, Math.round(vh * 0.14)) },
+      { x: Math.round(vw * 0.04), y: Math.round(vh * 0.32) },
+      { x: Math.round(vw * 0.95), y: Math.round(vh * 0.32) }
+    ];
+    for (const pt of candidates) {
+      const hit = elementFromPointDeep(pt.x, pt.y);
+      const target = hit && hit.el;
+      if (!target) continue;
+      const interactive =
+        target.closest &&
+        target.closest("a, button, input, textarea, select, [role='button'], [role='link'], [role='option'], [role='listbox']");
+      if (interactive) continue;
+      await CapyCursor.moveTo(pt.x, pt.y, { clickEffect: true });
+      dispatchPointerSequence(target, "click", { x: hit.localX, y: hit.localY });
+      await new Promise((r) => setTimeout(r, 140));
+      if (!dropdownVisible()) return true;
+    }
+    return !dropdownVisible();
+  }
+
   async function executeAction(action, safeMode = true, lang = "zh") {
     const isEn = (lang || (action && action.lang) || activeLang) === "en";
     activeLang = isEn ? "en" : "zh";
+    if (action && typeof action.showCursor === "boolean") {
+      CapyCursor.setEnabled(action.showCursor);
+    }
+    const startCursor = (action && action.startCursor) || null;
     const beforeUrl = window.location.href;
     const type = action.type;
 
@@ -976,13 +2484,19 @@
         urlChanged: window.location.href !== beforeUrl,
         newUrl: window.location.href,
         domChanged: true,
+        cursorPos: CapyCursor.getNormalizedPos(),
         summary: isEn ? `Waited ${ms}ms` : `等待了 ${ms}ms`
       };
     }
 
     if (type === "scroll") {
       const dir = action.value || "down";
-      const amount = Math.round((window.innerHeight || 720) * 0.72);
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      const scrollYTarget = dir === "up" || dir === "top" ? Math.round(vh * 0.38) : Math.round(vh * 0.62);
+      await CapyCursor.moveTo(Math.round(vw * 0.56), scrollYTarget, { startCursor });
+
+      const amount = Math.round(vh * 0.72);
       if (dir === "top") window.scrollTo({ top: 0, behavior: "smooth" });
       else if (dir === "bottom") window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
       else if (dir === "up") window.scrollBy({ top: -amount, behavior: "smooth" });
@@ -994,6 +2508,7 @@
         executed: true,
         ...settle,
         domChanged: true,
+        cursorPos: CapyCursor.getNormalizedPos(),
         summary: isEn ? `Scrolled ${dir}` : `已向${dirZh}滚动页面`
       };
     }
@@ -1013,6 +2528,7 @@
       return {
         executed: true,
         ...settle,
+        cursorPos: CapyCursor.getNormalizedPos(),
         summary: isEn ? `Pressed ${key}` : `按下按键 ${key}`
       };
     }
@@ -1037,9 +2553,11 @@
 
       const hit = elementFromPointDeep(px, py);
       if (hit.crossOriginFrameHit) {
+        await CapyCursor.moveTo(px, py, { startCursor, clickEffect: true });
         return {
           executed: false,
           crossOriginFrameHit: hit.crossOriginFrameHit,
+          cursorPos: CapyCursor.getNormalizedPos(),
           error: isEn ? "Forwarding click into cross-origin iframe" : "坐标命中跨域 iframe，正在转交子帧执行"
         };
       }
@@ -1136,11 +2654,13 @@
         `(${clampedX},${clampedY})`;
 
       if (safeMode && !action.confirmed && isSensitiveElement(clickable)) {
+        await CapyCursor.moveTo(targetX, targetY, { startCursor });
         showPointHighlight(targetX, targetY, isEn ? `Confirm: ${label}` : `等待确认: ${label}`, "#f59e0b", { sticky: true });
         return {
           executed: false,
           requiresConfirmation: true,
           targetLabel: label,
+          cursorPos: CapyCursor.getNormalizedPos(),
           summary: isEn
             ? `Sensitive element "${label}" requires confirmation`
             : `坐标命中敏感元素「${label}」，等待你的确认`
@@ -1148,13 +2668,16 @@
       }
 
       showPointHighlight(targetX, targetY, isEn ? `Click (${clampedX},${clampedY})` : `坐标点击 (${clampedX},${clampedY})`);
-      await new Promise((r) => setTimeout(r, 110));
+      const cursorPos = await CapyCursor.moveTo(targetX, targetY, { startCursor, clickEffect: true });
       dispatchPointerSequence(clickable, "click", { x: targetLocalX, y: targetLocalY });
       const settle = await waitForPageSettle(beforeUrl, 2400, 380, clickable.ownerDocument);
-      scheduleOverlayAutoHide(420);
+      scheduleOverlayAutoHide(380);
+      const blockerAfter = IS_TOP_FRAME ? detectPageBlockers([], null).loginBlocker : null;
       return {
         executed: true,
         ...settle,
+        cursorPos,
+        loginBlocker: blockerAfter,
         targetLabel: label,
         summary: isEn
           ? `Clicked (${clampedX},${clampedY}) "${label}"${settle.urlChanged ? " (navigated)" : settle.addedElements > 0 ? ` (+${settle.addedElements} elements)` : ""}`
@@ -1179,11 +2702,14 @@
     const label = getElementLabel(el) || `#${action.element_id}`;
 
     if (type === "click" && safeMode && !action.confirmed && isSensitiveElement(el)) {
+      const rr = el.getBoundingClientRect();
+      await CapyCursor.moveTo(rr.left + offsetX + rr.width / 2, rr.top + offsetY + rr.height / 2, { startCursor });
       showHighlight(el, isEn ? `Confirm: ${label}` : `等待确认: ${label}`, "#f59e0b", offsetX, offsetY, { sticky: true });
       return {
         executed: false,
         requiresConfirmation: true,
         targetLabel: label,
+        cursorPos: CapyCursor.getNormalizedPos(),
         summary: isEn
           ? `Sensitive button "${label}" requires confirmation`
           : `检测到敏感按钮「${label}」，等待你的确认`
@@ -1191,6 +2717,10 @@
     }
 
     el.scrollIntoView({ behavior: "instant", block: "center", inline: "nearest" });
+    const elRect = el.getBoundingClientRect();
+    const targetCx = Math.round(elRect.left + offsetX + elRect.width / 2);
+    const targetCy = Math.round(elRect.top + offsetY + elRect.height / 2);
+
     const captionMap = isEn
       ? {
           hover: `Hover [${action.element_id}] ${label}`,
@@ -1207,12 +2737,17 @@
     showHighlight(
       el,
       captionMap[type] || `${type} [${action.element_id}]`,
-      type === "hover" ? "#8b5cf6" : type === "select_option" ? "#10b981" : "#3b82f6",
+      type === "hover" ? "#8b5cf6" : type === "select_option" ? "#10b981" : "#C68B59",
       offsetX,
       offsetY
     );
 
-    await new Promise((r) => setTimeout(r, 110));
+    const cursorPos = await CapyCursor.moveTo(targetCx, targetCy, {
+      startCursor,
+      clickEffect: type === "click" || type === "type" || type === "select_option",
+      hoverEffect: type === "hover",
+      showTyping: type === "type"
+    });
 
     if (type === "select_option") {
       const wanted = cleanText(action.value || "", 60).toLowerCase();
@@ -1222,9 +2757,10 @@
           opts.find((o) => cleanText(o.textContent, 60).toLowerCase() === wanted || String(o.value).toLowerCase() === wanted) ||
           opts.find((o) => cleanText(o.textContent, 60).toLowerCase().includes(wanted));
         if (!matched) {
-          scheduleOverlayAutoHide(420);
+          scheduleOverlayAutoHide(380);
           return {
             executed: false,
+            cursorPos,
             error: isEn
               ? `Option "${action.value}" not found in dropdown [${action.element_id}]`
               : `下拉框 [${action.element_id}] 中未找到选项「${action.value}」`
@@ -1237,12 +2773,13 @@
         el.dispatchEvent(new Evt("input", { bubbles: true }));
         el.dispatchEvent(new Evt("change", { bubbles: true }));
         const settle = await waitForPageSettle(beforeUrl, 2200, 380, el.ownerDocument);
-        scheduleOverlayAutoHide(420);
+        scheduleOverlayAutoHide(380);
         const chosenText = cleanText(matched.textContent, 40);
         return {
           executed: true,
           ...settle,
           domChanged: true,
+          cursorPos,
           targetLabel: chosenText,
           summary: isEn
             ? `Selected "${chosenText}" in [${action.element_id}]`
@@ -1251,10 +2788,11 @@
       }
       dispatchPointerSequence(el, "click");
       const settle = await waitForPageSettle(beforeUrl, 1600, 350, el.ownerDocument);
-      scheduleOverlayAutoHide(420);
+      scheduleOverlayAutoHide(380);
       return {
         executed: true,
         ...settle,
+        cursorPos,
         targetLabel: label,
         summary: isEn
           ? `Opened custom dropdown [${action.element_id}] "${label}"`
@@ -1265,10 +2803,11 @@
     if (type === "hover") {
       dispatchPointerSequence(el, "hover");
       const settle = await waitForPageSettle(beforeUrl, 1600, 360, el.ownerDocument);
-      scheduleOverlayAutoHide(420);
+      scheduleOverlayAutoHide(380);
       return {
         executed: true,
         ...settle,
+        cursorPos,
         targetLabel: label,
         summary: isEn
           ? `Hovered [${action.element_id}] "${label}"${settle.addedElements > 0 ? ` (+${settle.addedElements} elements)` : ""}`
@@ -1285,27 +2824,40 @@
         el.dispatchEvent(new KeyEvt("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
         el.dispatchEvent(new KeyEvt("keyup", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
         if (el.form) el.form.requestSubmit?.();
+        CapyCursor.pulseAtCurrent();
       }
       const settle = await waitForPageSettle(beforeUrl, 1800, 350, el.ownerDocument);
-      scheduleOverlayAutoHide(420);
+      CapyCursor.setTyping(false);
+
+      let dropdownDismissed = false;
+      if (action.submit) {
+        dropdownDismissed = await tidySearchDropdownAfterSubmit(el);
+      }
+
+      scheduleOverlayAutoHide(380);
       return {
         executed: true,
         ...settle,
         domChanged: true,
+        dropdownDismissed,
+        cursorPos: CapyCursor.getNormalizedPos(),
         targetLabel: label,
         summary: isEn
-          ? `Typed "${text}" into [${action.element_id}]${action.submit ? " and submitted" : ""}`
-          : `在 [${action.element_id}] 输入「${text}」${action.submit ? "并回车" : ""}`
+          ? `Typed "${text}" into [${action.element_id}]${action.submit ? " and submitted" : ""}${dropdownDismissed ? " (collapsed suggestions)" : ""}`
+          : `在 [${action.element_id}] 输入「${text}」${action.submit ? "并回车" : ""}${dropdownDismissed ? "（已自动收起联想框）" : ""}`
       };
     }
 
     if (type === "click") {
       dispatchPointerSequence(el, "click");
       const settle = await waitForPageSettle(beforeUrl, 2400, 380, el.ownerDocument);
-      scheduleOverlayAutoHide(420);
+      scheduleOverlayAutoHide(380);
+      const blockerAfter = IS_TOP_FRAME ? detectPageBlockers([], null).loginBlocker : null;
       return {
         executed: true,
         ...settle,
+        cursorPos,
+        loginBlocker: blockerAfter,
         targetLabel: label,
         summary: isEn
           ? `Clicked [${action.element_id}] "${label}"${settle.urlChanged ? " (navigated)" : settle.addedElements > 0 ? ` (+${settle.addedElements} elements)` : ""}`
@@ -1326,21 +2878,56 @@
   let liveLastNotifiedX = 0;
   let liveScrollOffsets = new WeakMap();
   let liveLastNotifyAt = 0;
+  let lastReportedBlockerSig = "";
 
-  function emitLiveVisualHint(reason) {
+  function emitLiveVisualHint(reason, extra = {}) {
     if (!liveWatchEnabled || !IS_TOP_FRAME || document.visibilityState !== "visible") return;
     const now = Date.now();
-    if (now - liveLastNotifyAt < 1600) return;
+    const isBlocker = reason === "login_blocker";
+    if (!isBlocker && now - liveLastNotifyAt < 1600) return;
     liveLastNotifyAt = now;
     try {
-      chrome.runtime.sendMessage({ type: "CONTENT_LIVE_VISUAL_HINT", reason }).catch?.(() => {});
+      chrome.runtime.sendMessage({ type: "CONTENT_LIVE_VISUAL_HINT", reason, ...extra }).catch?.(() => {});
     } catch (_) {}
+  }
+
+  function checkAndReportLiveLoginBlocker() {
+    if (!liveWatchEnabled || !IS_TOP_FRAME) return false;
+    const videos = Array.from(document.querySelectorAll("video"));
+    const videoInfo =
+      videos.length > 0
+        ? {
+            count: videos.length,
+            playing: videos.some((v) => !v.paused && !v.ended && v.readyState >= 2)
+          }
+        : null;
+    const { loginBlocker } = detectPageBlockers([], videoInfo);
+    if (loginBlocker && loginBlocker.detected) {
+      const sig = `${window.location.href}|${loginBlocker.reason.slice(0, 50)}`;
+      if (sig !== lastReportedBlockerSig) {
+        lastReportedBlockerSig = sig;
+        emitLiveVisualHint("login_blocker", { blocker: loginBlocker });
+        return true;
+      }
+    } else {
+      lastReportedBlockerSig = "";
+    }
+    return false;
   }
 
   function onLiveScroll(ev) {
     if (!liveWatchEnabled) return;
     const target = ev && ev.target;
-    if (target && target.nodeType === 1 && target.closest && target.closest("#capy-pilot-overlay-root")) return;
+    if (
+      target &&
+      target.nodeType === 1 &&
+      target.closest &&
+      (target.closest("#capy-pilot-overlay-root") ||
+        target.closest("#capy-pilot-cursor-host") ||
+        target.closest("#capy-pilot-island-host"))
+    ) {
+      return;
+    }
 
     const isWindowScroll =
       !target || target === document || target === document.documentElement || target === document.body;
@@ -1390,6 +2977,7 @@
         clearTimeout(liveDomTimer);
         liveDomTimer = null;
       }
+      lastReportedBlockerSig = "";
       document.removeEventListener("scroll", onLiveScroll, true);
       return;
     }
@@ -1398,21 +2986,32 @@
     liveLastNotifiedX = window.scrollX;
     liveScrollOffsets = new WeakMap();
     livePendingNodes = 0;
+    lastReportedBlockerSig = "";
     // Capture phase catches scroll events from inner drawers, modals, and sidebars (scroll does not bubble)
     document.addEventListener("scroll", onLiveScroll, { capture: true, passive: true });
 
     liveWatchObserver = new MutationObserver((mutations) => {
       for (const m of mutations) {
-        if (m.target && m.target.closest && m.target.closest("#capy-pilot-overlay-root")) continue;
+        if (
+          m.target &&
+          m.target.closest &&
+          (m.target.closest("#capy-pilot-overlay-root") ||
+            m.target.closest("#capy-pilot-cursor-host") ||
+            m.target.closest("#capy-pilot-island-host"))
+        ) {
+          continue;
+        }
         if (m.addedNodes) livePendingNodes += m.addedNodes.length;
         if (m.removedNodes) livePendingNodes += m.removedNodes.length;
       }
-      if (livePendingNodes >= 8) {
+      if (livePendingNodes >= 6) {
         if (liveDomTimer) clearTimeout(liveDomTimer);
         liveDomTimer = setTimeout(() => {
           livePendingNodes = 0;
-          emitLiveVisualHint(activeLang === "en" ? "Page updated" : "界面内容更新");
-        }, 1100);
+          if (!checkAndReportLiveLoginBlocker()) {
+            emitLiveVisualHint(activeLang === "en" ? "Page updated" : "界面内容更新");
+          }
+        }, 1050);
       }
     });
 
@@ -1426,9 +3025,87 @@
       sendResponse({ ok: true, isTopFrame: IS_TOP_FRAME });
       return false;
     }
+    if (msg.type === "CONTENT_ISLAND_UPDATE") {
+      CapyIsland.update({
+        visible: msg.visible,
+        offsetX: msg.offsetX,
+        topY: msg.topY,
+        width: msg.width,
+        state: msg.state,
+        cursorPos: msg.cursorPos,
+        showCursor: msg.showCursor,
+        openDrawer: Boolean(msg.openDrawer)
+      });
+      sendResponse({ ok: true });
+      return false;
+    }
     if (msg.type === "CONTENT_SET_LIVE_WATCH") {
       setLiveWatchMode(msg.enabled, msg.lang);
       sendResponse({ ok: true });
+      return false;
+    }
+    if (msg.type === "CONTENT_SET_CURSOR_CONFIG") {
+      CapyCursor.setEnabled(msg.showCursor !== false);
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (msg.type === "CONTENT_CURSOR_ARRIVE") {
+      if (typeof msg.showCursor === "boolean") {
+        CapyCursor.setEnabled(msg.showCursor);
+      }
+      if (IS_TOP_FRAME && CapyCursor.isEnabled()) {
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 720;
+        const targetNx = Number.isFinite(msg.targetNx) ? msg.targetNx : 520;
+        const targetNy = Number.isFinite(msg.targetNy) ? msg.targetNy : 220;
+        CapyCursor.moveTo(Math.round((targetNx / 1000) * vw), Math.round((targetNy / 1000) * vh), {
+          startCursor: msg.startCursor || null
+        })
+          .then((cursorPos) => sendResponse({ ok: true, cursorPos }))
+          .catch(() => sendResponse({ ok: true }));
+        return true;
+      }
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (msg.type === "CONTENT_EXTRACT_DIGEST") {
+      try {
+        const maxChars = Number(msg.maxChars || 1100);
+        const sameOriginDocs = [];
+        document.querySelectorAll("iframe, frame").forEach((fr) => {
+          try {
+            if (isElementVisible(fr) && fr.contentDocument && fr.contentDocument.documentElement) {
+              sameOriginDocs.push({ doc: fr.contentDocument });
+            }
+          } catch (_) {}
+        });
+        const headings = Array.from(document.querySelectorAll("h1, h2, h3, [role='heading']"))
+          .filter((h) => isElementVisible(h))
+          .map((h) => cleanText(h.innerText, 60))
+          .filter(Boolean)
+          .slice(0, 10);
+        const videos = Array.from(document.querySelectorAll("video"));
+        const videoInfo =
+          videos.length > 0
+            ? {
+                count: videos.length,
+                playing: videos.some((v) => !v.paused && !v.ended && v.readyState >= 2),
+                currentTime: Math.round(videos[0].currentTime || 0)
+              }
+            : null;
+        sendResponse({
+          ok: true,
+          digest: {
+            url: window.location.href,
+            title: document.title || "",
+            headings,
+            videoInfo,
+            pageDigest: extractReadableDigest(maxChars, sameOriginDocs)
+          }
+        });
+      } catch (err) {
+        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+      }
       return false;
     }
     if (msg.type === "CONTENT_EXTRACT_SNAPSHOT") {

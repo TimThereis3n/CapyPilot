@@ -2,21 +2,21 @@
 
 # CapyPilot
 
-**A zero-build, neo-comic Side Panel AI browser agent for Chrome & Edge**  
-Real-time bidirectional voice streaming (Gemini Live) · Hybrid DOM + On-Demand Vision · Per-Site Path Memory
+**A zero-build, zero-sidebar Dynamic Island AI browser copilot for Chrome & Edge**  
+Floating Dynamic Island · W1 Capybara Virtual Cursor · Gemini Live Bidirectional Voice · Multi-Provider Text Mode (DeepSeek / Kimi / Qwen / GLM / OpenAI)
 
 English | [简体中文](README.zh-CN.md)
 
 [![Release](https://img.shields.io/github/v/release/TimThereis3n/CapyPilot?color=3b82f6&style=flat-square)](https://github.com/TimThereis3n/CapyPilot/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-facc15?style=flat-square)](LICENSE)
-[![Manifest V3](https://img.shields.io/badge/Manifest-V3-22c55e?style=flat-square)](#quick-start)
-[![Zero Build](https://img.shields.io/badge/Setup-Zero%20Build-18181b?style=flat-square)](#quick-start)
+[![Manifest V3](https://img.shields.io/badge/Manifest-V3-22c55e?style=flat-square)](#quick-start-1-minute)
+[![Zero Build](https://img.shields.io/badge/Setup-Zero%20Build-18181b?style=flat-square)](#quick-start-1-minute)
 
 </div>
 
 ![CapyPilot UI Preview](docs/preview.png)
 
-## Demo Video (Live Voice + Auto-Vision, EN & ZH Subtitles)
+## Demo Video (Live Voice + Browser Control, EN & ZH Subtitles)
 
 https://github.com/user-attachments/assets/c02a1dac-4fb2-415a-9b62-10863cacb825
 
@@ -24,26 +24,29 @@ https://github.com/user-attachments/assets/c02a1dac-4fb2-415a-9b62-10863cacb825
 
 ---
 
-## Why CapyPilot?
+## Why CapyPilot V2.0?
 
-Most browser automation agents take a full-screen screenshot on every single click, wait blindly with fixed sleeps, and feel like slow walkie-talkies. **CapyPilot** brings **real-time, low-latency voice + browser control** straight into your everyday Chrome or Edge Side Panel — with **no Node.js, no Python, no backend server, and zero build step**.
+Most browser automation extensions take over a fifth of your screen with a bulky sidebar, capture full-screen images on every click, and chat noisily while you watch videos. **CapyPilot V2.0** replaces the sidebar with a **floating, 2D-draggable Dynamic Island** backed by an **MV3 Offscreen live audio host** — keeping your browser clean, quiet, low-latency, and quota-friendly with **no Node.js, no Python, no backend server, and zero build step**.
 
 ## Key Features
 
-* **Real-Time Bidirectional Voice Streaming + Event-Driven Auto-Vision (Gemini Live API)**
-  * Connects directly over WebSocket (`BidiGenerateContent`) to **`gemini-live-1`** — streaming 16 kHz PCM microphone audio upstream and playing gapless 24 kHz natural human voice downstream with live rolling captions.
-  * **Event-Driven Continuous Screen Vision**: Zero idle bandwidth while the page is static; automatically throttles, deduplicates, and silently pushes a fresh screen frame whenever you switch tabs, navigate, scroll, or trigger major DOM updates — toggleable anytime right in the Live bar.
-  * **Desktop / System Audio Monitoring (Optional)**: Enable in **Settings → Advanced** to mix computer/video/meeting audio into your Live Voice session, with automatic echo-ducking while CapyPilot speaks so it never interrupts itself.
-  * **Native Instant Barge-In & Voice Audition**: Interrupt mid-sentence to instantly flush playback; one-click voice preview (`Fola`, `Kore`, `Aoede`, `Leda`, `Zephyr`, `Puck`, `Fenrir`).
-* **Fast Hybrid Perception, `iframe` Piercing, Icon-Toggle Detection & Visual `click_xy` Fallback**
-  * **Zero-Screenshot Fast Path**: Extracts compact interactive DOM trees (open Shadow DOM, **same-origin & cross-origin `<iframe>` aggregation**, `<select>` dropdown options, `[onclick]` & `<input type="button">` controls, **icon-only dropdown chevrons `⌄`/`☰`/`×` with contextual labels**, `[NEW]` delta markers, and readable page digests).
-  * **Unified `0–1000` Coordinate `click_xy` Fallback**: All DOM coordinates and visual `click_xy` targets share the same Side-Panel-independent `0–1000` viewport coordinate space, with direct icon targeting and smooth auto-fading highlights.
-  * **Event-Driven Settle Detection & Speculative Batching**: Uses `MutationObserver` (including newly loading `<iframe>`s) and automatic new-tab following instead of blind `sleep()` delays, running up to 3 predictable actions per turn with instant self-correction.
-* **Full English / Chinese Bilingual Consistency**
-  * Automatically follows your browser language (`en` / `zh-CN`) and lets you switch instantly between **English** and **简体中文** in Settings — updating the UI, on-page highlights, Live Voice tool traces, text-mode planning prompts, presets, voice auditions, and speech recognition together.
-* **Per-Site Path Memory, Quick Tasks & Local-First Privacy**
-  * Learns successful navigation paths per domain in `chrome.storage.local` and supports 1-click Quick Tasks with optional zero-turn starting URLs.
-  * Built-in **Safe Mode** pauses before destructive, payment, or sign-out clicks. Works with a free **Google Gemini API Key** (with 503 auto-fallback to `gemini-helium`) or **OpenAI-compatible endpoints**.
+* **Zero-Sidebar Dynamic Island + MV3 Offscreen Persistent Live Host**
+  * **1-Click Toggle**: Click the Capybara toolbar icon to summon the Dynamic Island and start Live Voice (or open the text drawer directly for non-Gemini providers); click again or hit **`✕`** in the drawer to hide it completely across all tabs.
+  * **2D Free Drag & Fixed Configurable Width**: Drag anywhere on the screen (`X` and `Y` remembered across tabs; automatically flips the drawer upward near the bottom edge). Lock to a fixed pill width (`220–460 px`, live slider preview in Settings).
+  * **Ergonomic Contiguous Controls & Spring Drawer**: Full-height contiguous right-side hit zone (`⌄` expand, `🎙` mute — greyed out & disabled while paused, `▶/⏹` start/pause), bouncy spring open/close animations, and a dedicated right-edge Settings panel (`⚙️`).
+* **W1 Cartoon Capybara Virtual Cursor & Quiet-by-Default Execution**
+  * **Visual Caramel Cursor**: Smooth, non-teleporting glide across tabs with click press bounce and caramel ripple (no messy dashed trail). Stays softly visible on standby during Live sessions, automatically hides while watching actively playing `<video>`s, and wakes whenever a reply bubble anchors to it.
+  * **Quiet Execution + Soft Bubble Pop**: Routine visual actions (navigate, search, click, scroll, switch/close tabs) complete silently with a subtle water-pop sound — no chat clutter over your videos. Semi-transparent comic speech bubbles appear only for Q&A, summaries, blockers, or confirmations.
+  * **Proactive Polish**: Automatically collapses lingering search suggestion dropdowns after submitting a search, and detects login walls to ask for verbal confirmation before clicking Sign in.
+* **Quota-Saver Live Voice + Seamless Hot-Reconnect + Multi-Tab Orchestration**
+  * **Quota-Saver Mode (Default ON)**: Client-side VAD **Silence Gate** (`255 ms` pre-roll + `1.8 s` hangover + `25 s` keepalive) cuts idle audio token burn by **>95%** while watching videos, paired with **On-Demand Vision** (`capture_screen` only when visual inspection is actually needed, while keeping zero-screenshot login-wall detection active).
+  * **Seamless Hot-Reconnect**: Uses `sessionResumption`, `contextWindowCompression`, `goAway` atomic handover, and `1006` backoff retry to keep long Live calls alive without dropping your microphone.
+  * **Multi-Tab Control**: List open tabs, switch or close tabs by fuzzy site/title alias (e.g., *"switch back to that YouTube tab"*), and silently read/compare up to 4 tabs in parallel.
+* **Multi-Provider Text Mode + Per-Provider Key Memory**
+  * Built-in presets right in **Settings → Basic** for **Google Gemini**, **DeepSeek** (`deepseek-chat` / `deepseek-reasoner`), **Kimi / Moonshot** (`kimi-k2-0905-preview` / `kimi-k2.5` / `moonshot-v1-auto`), **Qwen**, **Zhipu GLM**, and **OpenAI / Custom Compatible** endpoints.
+  * Remembers each provider's API Key, Base URL, and Model independently, with automatic fallback for text-only and reasoning models (`<think>` stripping & parameter adaptation).
+* **Hybrid DOM + `iframe` Piercing + Full EN/ZH Localization**
+  * Traverses open Shadow DOM, same-origin & cross-origin `<iframe>`s, `<select>` options, and icon-only controls (`⌄`/`☰`/`×`) with unified `0–1000` viewport `click_xy` coordinates, per-site path memory, Safe Mode confirmations, and full English / 简体中文 switching.
 
 ---
 
@@ -60,13 +63,14 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 * **Chrome**: Open `chrome://extensions/` → enable **Developer mode** (top right) → click **Load unpacked** → select the unzipped folder containing `manifest.json`.
 * **Edge**: Open `edge://extensions/` → enable **Developer mode** (left sidebar) → click **Load unpacked** → select the unzipped folder containing `manifest.json`.
 
-### 3. Add Your Free Gemini API Key
-1. Get a free API key at [Google AI Studio](https://aistudio.google.com/apikey).
-2. Click the **Capybara icon** in your browser toolbar to open the Side Panel.
-3. Open **Settings (⚙) → Basic**, paste your API key (and choose `Language` if desired), and click **Save**.
-4. Click **Live Voice** at the bottom-left to start talking and controlling any tab — or type a command directly!
+### 3. Configure an API Key & Launch
+1. Click the **Capybara icon** in your browser toolbar to open Settings on first launch.
+2. Pick your **Provider** (**Google Gemini** for Live Voice + Text, or **DeepSeek / Kimi / Qwen / GLM / OpenAI** for Text Mode), paste your API Key, and click **Save**.
+3. Open any `http(s)://` webpage and click the **Capybara icon** — the floating Dynamic Island appears immediately!
 
-> **Microphone permission note:** Chrome and Edge sometimes suppress permission prompts inside Side Panels. On your first voice click, the extension automatically opens a one-time helper tab (`mic-permission.html`) — click **Allow** once and it closes automatically.
+> **Notes:**
+> * Browser internal pages (`edge://newtab`, `chrome://extensions`, etc.) block extension overlays by browser security; navigate to any normal website to see the Dynamic Island.
+> * On first Live Voice use, CapyPilot opens a one-time microphone permission helper tab (`mic-permission.html`) — click **Allow** once and it closes automatically.
 
 ---
 
@@ -74,32 +78,34 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 
 ```text
 CapyPilot/
-├── manifest.json          # Manifest V3 config (Chrome & Edge)
-├── background.js          # Service Worker: side panel, multi-frame iframe routing, live page watcher, captureVisibleTab
-├── content.js             # Hybrid DOM + Shadow DOM + iframe + icon-toggle extractor, 0-1000 click_xy, auto-fade overlay
-├── live-session.js        # Gemini Live (gemini-live-1) 16kHz/24kHz PCM stream, desktop audio mixer, Auto-Vision & tools
-├── agent-engine.js        # Multi-step speculative batch engine, expectation verification, error recovery & steering
-├── llm-client.js          # Gemini Interactions API (v1, default gemini-helium + 503 fallback) & OpenAI-compatible client
-├── site-memory.js         # Per-domain learned path memory & custom quick tasks store
-├── i18n.js                # Lightweight English / Chinese localization (UI, presets, voice auditions & prompts)
-├── voice-controller.js    # Single-shot 16kHz WAV capture & Web Speech API fallback
-├── tts-controller.js      # Text-mode TTS (Browser Natural voices & Gemini 3.8 TTS / Voice Design)
-├── sidepanel.html/css/js  # High-contrast neo-comic Side Panel UI
+├── manifest.json          # Manifest V3 config (Chrome & Edge, v2.0.0)
+├── background.js          # Service Worker: Dynamic Island state/toggle, Offscreen host, multi-tab & iframe routing, storage proxy
+├── offscreen.html/js      # Persistent MV3 Offscreen host: Gemini Live audio stream, text agent & Sound A playback
+├── content.js             # Shadow DOM Dynamic Island, W1 Capybara virtual cursor, comic bubbles, DOM/iframe/click_xy engine
+├── live-session.js        # Gemini Live (gemini-live-1) WS client: Silence Gate VAD, hot-reconnect, quiet gate & multi-tab tools
+├── llm-client.js          # Multi-provider client: Gemini Interactions API + DeepSeek / Kimi / Qwen / GLM / OpenAI-compatible
+├── agent-engine.js        # Multi-step text-mode planning & execution loop with quiet-by-default replies
+├── sidepanel.html/css/js  # Dedicated right-edge Settings panel (multi-provider profiles, island width slider, quota saver)
+├── i18n.js                # Clean English / Chinese localization
+├── site-memory.js         # Per-domain learned path memory & quick tasks store
+├── voice-controller.js    # Single-shot 16kHz WAV capture & Web Speech fallback
+├── tts-controller.js      # Text-mode TTS (Edge Natural voices & Gemini TTS / Voice Design)
 ├── mic-permission.html/js # One-time bilingual microphone authorization tab
-├── assets/                # Capybara mascot artwork
-├── icons/                 # 16 / 48 / 128px extension icons
-└── docs/                  # UI preview screenshot, demo cover & subtitled demo video (demo.mp4)
+├── assets/ & icons/       # Capybara mascot artwork & 16 / 48 / 128px extension icons
+├── docs/                  # Preview screenshot & subtitled demo video (demo.mp4)
+├── HANDOFF.md             # Instant onboarding guide for contributors / AI agents
+└── PROGRESS.md            # Version milestones & roadmap tracker
 ```
 
 ---
 
-## Supported Models
+## Supported Providers & Models
 
-| Mode | Default Model | Notes |
+| Mode | Providers / Models | Notes |
 | :--- | :--- | :--- |
-| **Live Voice Stream** | `gemini-live-1` | Real-time bidirectional audio + tools over WebSocket (`v1beta`), free tier supported |
-| **Text / Quick Tasks** | `gemini-helium` | Fast, balanced default (`v1`); switchable to `gemini-3.5-flash-lite`, `gemini-4-neon`, or OpenAI-compatible APIs |
-| **Voice Audition / TTS** | `gemini-3.8-flash-lite-tts` / Edge Neural | Instant preset voice preview and optional Voice Design custom personas |
+| **Live Voice Stream** | **Google Gemini** (`gemini-live-1`) | Real-time bidirectional audio + tools over WebSocket (`v1beta`), with Quota-Saver Silence Gate & Hot-Reconnect |
+| **Text Mode** | **Gemini** (`gemini-helium`), **DeepSeek** (`deepseek-chat` / `deepseek-reasoner`), **Kimi** (`kimi-k2-0905-preview` / `kimi-k2.5`), **Qwen**, **Zhipu GLM**, **OpenAI / Custom** | Per-provider saved profiles, automatic text-only & reasoning model adaptation |
+| **Voice Audition / TTS** | `gemini-3.8-flash-lite-tts` / Edge Neural | Preset voice preview and optional custom voice design |
 
 ---
 

@@ -6,7 +6,7 @@
   <title>CapyPilot</title>
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
-<body>
+<body class="settings-only">
   <div class="app">
     <!-- Single-Row Cartoon Header -->
     <header class="header">
@@ -29,6 +29,9 @@
         </button>
         <button id="settingsToggleBtn" class="icon-action" data-i18n-title="header_settings_title" data-i18n-aria="header_settings_title" title="设置" aria-label="设置">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button id="closeEmbeddedBtn" class="icon-action hidden" type="button" aria-label="Close">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
     </header>
@@ -76,8 +79,8 @@
       </div>
     </section>
 
-    <!-- Progressive-Disclosure Sheet: Settings -->
-    <section id="settingsPanel" class="sheet hidden" data-i18n-aria="header_settings_title" aria-label="设置">
+    <!-- Full-Height Right-Side Settings Panel -->
+    <section id="settingsPanel" class="sheet" data-i18n-aria="header_settings_title" aria-label="设置">
       <div class="seg-tabs" role="tablist">
         <button class="seg-tab active" data-set-tab="basic" type="button" role="tab" data-i18n="tab_basic">常用</button>
         <button class="seg-tab" data-set-tab="voice" type="button" role="tab" data-i18n="tab_voice">语音</button>
@@ -87,21 +90,39 @@
       <!-- Tab 1: Basic -->
       <div id="setTabBasic" class="sheet-body">
         <label class="field">
+          <span data-i18n="lbl_provider">模型服务商</span>
+          <select id="providerSelect">
+            <option value="gemini" data-i18n="opt_provider_gemini">Google Gemini</option>
+            <option value="deepseek" data-i18n="opt_provider_deepseek">DeepSeek</option>
+            <option value="kimi" data-i18n="opt_provider_kimi">Kimi / Moonshot</option>
+            <option value="qwen" data-i18n="opt_provider_qwen">通义千问 Qwen</option>
+            <option value="zhipu" data-i18n="opt_provider_zhipu">智谱 GLM</option>
+            <option value="openai" data-i18n="opt_provider_openai">OpenAI / 自定义兼容</option>
+          </select>
+        </label>
+
+        <label class="field">
           <span data-i18n="lbl_api_key">API Key</span>
-          <input id="apiKeyInput" type="password" data-i18n-placeholder="ph_api_key_gemini" placeholder="粘贴 Gemini API Key" autocomplete="off" />
+          <input id="apiKeyInput" type="password" data-i18n-placeholder="ph_api_key_gemini" placeholder="粘贴 API Key" autocomplete="off" />
+        </label>
+
+        <label class="field hidden" id="baseUrlField">
+          <span data-i18n="lbl_base_url">Base URL</span>
+          <input id="baseUrlInput" type="text" placeholder="https://api.deepseek.com/v1" />
         </label>
 
         <label class="field">
           <span data-i18n="lbl_text_model">文字模式模型</span>
           <select id="geminiModelSelect">
-            <option value="gemini-helium" data-i18n="opt_model_default">gemini-helium（默认）</option>
+            <option value="gemini-helium" data-i18n="opt_model_default">gemini-helium</option>
             <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
             <option value="gemini-4-neon">gemini-4-neon</option>
           </select>
-          <input id="openaiModelInput" class="hidden" type="text" data-i18n-placeholder="ph_openai_model" placeholder="例如 gpt-4o-mini" />
+          <input id="openaiModelInput" class="hidden" type="text" list="providerModelList" data-i18n-placeholder="ph_openai_model" placeholder="deepseek-chat" />
+          <datalist id="providerModelList"></datalist>
         </label>
 
-        <label class="field">
+        <label class="field" id="liveVoiceField">
           <span data-i18n="lbl_live_voice">实时语音人声</span>
           <div class="row-gap">
             <select id="liveVoiceSelect">
@@ -127,18 +148,32 @@
           </select>
         </label>
 
+        <label class="field">
+          <div class="field-head">
+            <span data-i18n="lbl_island_width">灵动岛长度</span>
+            <span id="islandWidthVal" class="range-val">300 px</span>
+          </div>
+          <input id="islandWidthRange" class="range-slider" type="range" min="220" max="460" step="10" value="300" />
+        </label>
+
         <label class="check-row">
           <input id="safeModeCheckbox" type="checkbox" checked />
-          <span data-i18n="lbl_safe_mode">敏感操作前确认（删除 / 支付 / 退出登录）</span>
+          <span data-i18n="lbl_safe_mode">敏感操作前确认</span>
         </label>
       </div>
 
       <!-- Tab 2: Voice & TTS -->
       <div id="setTabVoice" class="sheet-body hidden">
         <label class="check-row">
-          <input id="liveAutoVisionCheckbox" type="checkbox" checked />
-          <span data-i18n="lbl_auto_vision">实时语音时页面变化自动看屏</span>
+          <input id="liveSilenceGateCheckbox" type="checkbox" checked />
+          <span data-i18n="lbl_silence_gate">省额静默门控</span>
         </label>
+
+        <label class="check-row">
+          <input id="liveAutoVisionCheckbox" type="checkbox" />
+          <span data-i18n="lbl_auto_vision">页面变化自动截屏</span>
+        </label>
+        <div class="sheet-caption" data-i18n="hint_quota_saver">默认仅在需要识别画面或图标时按需截屏，不说话时暂停上传空白音频。</div>
 
         <label class="field">
           <span data-i18n="lbl_voice_engine">单句录音方式</span>
@@ -201,7 +236,7 @@
               <button id="designVoiceBtn" type="button" class="btn-primary" data-i18n="btn_design_voice">生成并试听</button>
             </div>
             <div class="row-gap">
-              <input id="geminiCustomVoiceIdInput" type="text" data-i18n-placeholder="ph_voice_id" placeholder="音色 ID (voice_...)" />
+              <input id="geminiCustomVoiceIdInput" type="text" data-i18n-placeholder="ph_voice_id" placeholder="音色 ID" />
               <button id="clearCustomVoiceBtn" type="button" class="btn-secondary" data-i18n="btn_reset">重置</button>
             </div>
             <div id="voiceDesignStatus" class="vd-status"></div>
@@ -215,19 +250,6 @@
 
       <!-- Tab 3: Advanced -->
       <div id="setTabAdvanced" class="sheet-body hidden">
-        <label class="field">
-          <span data-i18n="lbl_provider">模型服务商</span>
-          <select id="providerSelect">
-            <option value="gemini" data-i18n="opt_provider_gemini">Google Gemini</option>
-            <option value="openai" data-i18n="opt_provider_openai">OpenAI 兼容接口</option>
-          </select>
-        </label>
-
-        <label class="field hidden" id="baseUrlField">
-          <span data-i18n="lbl_base_url">Base URL</span>
-          <input id="baseUrlInput" type="text" placeholder="https://api.openai.com/v1" />
-        </label>
-
         <label class="field">
           <span data-i18n="lbl_vision_mode">屏幕视觉策略</span>
           <select id="visionModeSelect">
@@ -244,6 +266,14 @@
           <span data-i18n="lbl_desktop_audio">实时语音监听电脑桌面音频</span>
         </label>
         <div class="sheet-caption" data-i18n="hint_desktop_audio">开启实时语音时会弹出共享窗口，勾选「共享系统音频」即可监听电脑声音；助手回复时会自动防回声静音。</div>
+
+        <div class="divider"></div>
+
+        <label class="check-row">
+          <input id="showVirtualCursorCheckbox" type="checkbox" checked />
+          <span data-i18n="lbl_virtual_cursor">显示卡皮巴拉虚拟鼠标</span>
+        </label>
+        <div class="sheet-caption" data-i18n="hint_virtual_cursor">在网页上平滑移动并展示点击波纹，操作结束后自动隐藏，不遮挡视频画面。</div>
       </div>
 
       <div class="sheet-footer">

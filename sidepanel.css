@@ -1012,6 +1012,49 @@ select:focus {
 }
 .send-btn.stop { background: var(--coral); }
 
+/* V2.0 Dedicated Right-Side Settings Panel Mode (no chat timeline clutter) */
+body.settings-only #timeline,
+body.settings-only .dock,
+body.settings-only #clearBtn,
+body.settings-only #settingsToggleBtn,
+body.settings-only #statsStrip,
+body.settings-only #confirmCard {
+  display: none !important;
+}
+
+body.settings-only .sheet {
+  flex: 1;
+  max-height: none;
+  border-bottom: none;
+  display: flex;
+  flex-direction: column;
+}
+
+body.settings-only .sheet-body {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.range-val {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--accent-hover);
+  font-variant-numeric: tabular-nums;
+}
+
+.range-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

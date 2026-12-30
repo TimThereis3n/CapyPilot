@@ -8,7 +8,7 @@ if (!isZh) {
   const h1 = document.querySelector("h1");
   const p = document.querySelector("p");
   if (h1) h1.textContent = "Enable Microphone for CapyPilot";
-  if (p) p.textContent = "Chrome / Edge sometimes hides permission prompts inside Side Panels. Allow microphone access once here and this tab will close automatically.";
+  if (p) p.textContent = "Allow microphone access once here so CapyPilot Live Voice can listen continuously across tabs. This tab will close automatically.";
   if (btn) btn.textContent = "Allow Microphone";
 }
 
@@ -20,10 +20,11 @@ async function requestMic() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach((t) => t.stop());
+    chrome.runtime.sendMessage({ type: "BG_MIC_PERM_GRANTED" }).catch(() => {});
     statusEl.textContent = isZh
-      ? "授权成功！正在关闭本页，请回到侧边栏使用语音…"
-      : "Authorized! Closing this tab — return to the Side Panel to talk…";
-    setTimeout(() => window.close(), 1100);
+      ? "授权成功！正在自动启动灵动岛实时语音…"
+      : "Authorized! Starting CapyPilot Live Voice…";
+    setTimeout(() => window.close(), 900);
   } catch (err) {
     statusEl.className = "status err";
     statusEl.textContent = isZh
