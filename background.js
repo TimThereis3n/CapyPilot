@@ -235,8 +235,9 @@ chrome.action.onClicked.addListener(async (tab) => {
     islandWidth = clampIslandWidth(cfg.islandWidth);
   }
 
-  // Non-Gemini providers (DeepSeek / Kimi / Qwen / GLM / OpenAI): open Dynamic Island cleanly in Text-Ready mode
-  if (cfg.provider && cfg.provider !== "gemini") {
+  // Providers without native Live Voice (DeepSeek / Kimi / GLM / OpenAI): open Dynamic Island cleanly in Text-Ready mode
+  const supportsLiveVoice = !cfg.provider || cfg.provider === "gemini" || cfg.provider === "qwen";
+  if (!supportsLiveVoice) {
     islandVisible = true;
     islandState = {
       ...islandState,
@@ -775,6 +776,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, needsApiKey: true });
           return;
         }
+        if (cfg.provider && cfg.provider !== "gemini" && cfg.provider !== "qwen") {
+          const msgText = isEn
+            ? "Current provider is text-only. Switch to Gemini or Qwen for Live Voice."
+            : "当前服务商仅支持文字模式，请切换到 Gemini 或通义千问以开启实时语音";
+          islandState = {
+            ...islandState,
+            liveState: "idle",
+            statusHint: "",
+            modelBubble: { text: msgText, isFinal: true, kind: "error" }
+          };
+          updateActionBadge("idle");
+          pushIslandToActiveTab();
+          sendResponse({ ok: false, error: msgText });
+          return;
+        }
         islandVisible = true;
         islandState = {
           ...islandState,
@@ -789,17 +805,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           error: (err && err.message) || String(err)
         }));
         if (!res || !res.ok) {
+          const errMsg = (res && res.error) || (isEn ? "Failed to start Live Voice" : "启动实时语音失败");
           islandState = {
             ...islandState,
             liveState: "idle",
             statusHint: "",
             modelBubble: {
-              text: (res && res.error) || (isEn ? "Failed to start Live Voice" : "启动实时语音失败"),
+              text: errMsg,
               isFinal: true,
               kind: "error"
             }
           };
-          updateActionBadge("idle");
+          updateActionBadge("error", errMsg);
           pushIslandToActiveTab();
         }
         sendResponse(res || { ok: true });

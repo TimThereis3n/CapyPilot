@@ -122,6 +122,30 @@
           <datalist id="providerModelList"></datalist>
         </label>
 
+        <div id="qwenRealtimeFields" class="sub-stack hidden">
+          <label class="field">
+            <span data-i18n="lbl_qwen_rt_model">实时语音模型</span>
+            <select id="qwenRealtimeModelSelect">
+              <option value="qwen3.8-omni-flash-realtime">qwen3.8-omni-flash-realtime</option>
+              <option value="qwen3.5-omni-flash-realtime">qwen3.5-omni-flash-realtime</option>
+              <option value="qwen3.5-omni-plus-realtime">qwen3.5-omni-plus-realtime</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span data-i18n="lbl_qwen_region">百炼地域</span>
+            <select id="qwenRegionSelect">
+              <option value="cn-beijing" data-i18n="opt_region_beijing">北京</option>
+              <option value="ap-southeast-1" data-i18n="opt_region_singapore">新加坡</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span data-i18n="lbl_qwen_workspace">Workspace ID</span>
+            <input id="qwenWorkspaceIdInput" type="text" placeholder="ws-xxxxxxxxxx" autocomplete="off" />
+          </label>
+        </div>
+
         <label class="field" id="liveVoiceField">
           <span data-i18n="lbl_live_voice">实时语音人声</span>
           <div class="row-gap">

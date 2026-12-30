@@ -2056,7 +2056,7 @@
     { passive: true }
   );
 
-  function showHighlight(el, caption, color = "#C68B59", offsetX = 0, offsetY = 0, { sticky = false, autoHideMs = 950 } = {}) {
+  function showHighlight(el, caption, color = "#C68B59", offsetX = 0, offsetY = 0, { sticky = false, autoHideMs = 480 } = {}) {
     cancelOverlayTimers();
     overlaySticky = Boolean(sticky);
     const root = getOverlayRoot();
@@ -2113,7 +2113,7 @@
     }
   }
 
-  function showPointHighlight(px, py, caption, color = "#C68B59", { sticky = false, autoHideMs = 950 } = {}) {
+  function showPointHighlight(px, py, caption, color = "#C68B59", { sticky = false, autoHideMs = 480 } = {}) {
     cancelOverlayTimers();
     overlaySticky = Boolean(sticky);
     const root = getOverlayRoot();
@@ -2757,7 +2757,7 @@
           opts.find((o) => cleanText(o.textContent, 60).toLowerCase() === wanted || String(o.value).toLowerCase() === wanted) ||
           opts.find((o) => cleanText(o.textContent, 60).toLowerCase().includes(wanted));
         if (!matched) {
-          scheduleOverlayAutoHide(380);
+          scheduleOverlayAutoHide(180);
           return {
             executed: false,
             cursorPos,
@@ -2772,8 +2772,8 @@
         el.value = matched.value;
         el.dispatchEvent(new Evt("input", { bubbles: true }));
         el.dispatchEvent(new Evt("change", { bubbles: true }));
+        scheduleOverlayAutoHide(180);
         const settle = await waitForPageSettle(beforeUrl, 2200, 380, el.ownerDocument);
-        scheduleOverlayAutoHide(380);
         const chosenText = cleanText(matched.textContent, 40);
         return {
           executed: true,
@@ -2787,8 +2787,8 @@
         };
       }
       dispatchPointerSequence(el, "click");
+      scheduleOverlayAutoHide(180);
       const settle = await waitForPageSettle(beforeUrl, 1600, 350, el.ownerDocument);
-      scheduleOverlayAutoHide(380);
       return {
         executed: true,
         ...settle,
@@ -2802,8 +2802,8 @@
 
     if (type === "hover") {
       dispatchPointerSequence(el, "hover");
+      scheduleOverlayAutoHide(180);
       const settle = await waitForPageSettle(beforeUrl, 1600, 360, el.ownerDocument);
-      scheduleOverlayAutoHide(380);
       return {
         executed: true,
         ...settle,
@@ -2826,15 +2826,16 @@
         if (el.form) el.form.requestSubmit?.();
         CapyCursor.pulseAtCurrent();
       }
-      const settle = await waitForPageSettle(beforeUrl, 1800, 350, el.ownerDocument);
+      // Fade the input highlight box & typing indicator quickly as a brief visual cue
       CapyCursor.setTyping(false);
+      scheduleOverlayAutoHide(180);
+      const settle = await waitForPageSettle(beforeUrl, action.submit ? 1800 : 320, action.submit ? 350 : 120, el.ownerDocument);
 
       let dropdownDismissed = false;
       if (action.submit) {
         dropdownDismissed = await tidySearchDropdownAfterSubmit(el);
       }
 
-      scheduleOverlayAutoHide(380);
       return {
         executed: true,
         ...settle,
@@ -2850,8 +2851,8 @@
 
     if (type === "click") {
       dispatchPointerSequence(el, "click");
+      scheduleOverlayAutoHide(180);
       const settle = await waitForPageSettle(beforeUrl, 2400, 380, el.ownerDocument);
-      scheduleOverlayAutoHide(380);
       const blockerAfter = IS_TOP_FRAME ? detectPageBlockers([], null).loginBlocker : null;
       return {
         executed: true,

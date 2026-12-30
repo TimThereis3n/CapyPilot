@@ -3,7 +3,7 @@
 # CapyPilot
 
 **A zero-build, floating Dynamic Island AI browser copilot for Chrome & Edge**  
-Dynamic Island Overlay · Capybara Virtual Cursor · Gemini Live Bidirectional Voice · Multi-Provider Automation
+Dynamic Island Overlay · Capybara Virtual Cursor · Gemini Live & Qwen Omni WebRTC Voice · Multi-Provider Automation
 
 English | [简体中文](README.zh-CN.md)
 
@@ -28,25 +28,25 @@ https://github.com/user-attachments/assets/c02a1dac-4fb2-415a-9b62-10863cacb825
 
 **CapyPilot** brings real-time voice interaction and multi-step browser automation directly into Chrome and Edge as a lightweight, zero-build Manifest V3 extension — with no Node.js, Python, or local backend server required.
 
-Instead of crowding your workspace with a permanent sidebar or capturing screenshots on every click, CapyPilot runs as a non-intrusive floating **Dynamic Island** backed by an MV3 Offscreen audio host, combining hybrid DOM perception, on-demand vision, and quiet visual feedback.
+Instead of crowding your workspace with a permanent sidebar or capturing screenshots on every click, CapyPilot runs as a non-intrusive floating **Dynamic Island** backed by an MV3 Offscreen audio host, supporting both **Google Gemini Live (WebSocket)** and **Alibaba Qwen Omni Realtime (native browser WebRTC)** alongside multi-provider text automation.
 
 ## Key Features
 
+* **Dual-Engine Real-Time Voice (Zero Backend)**
+  * **Google Gemini Live (`gemini-live-1`)**: Bidirectional WebSocket audio streaming with `sessionResumption`, `contextWindowCompression`, proactive `goAway` handover, and exponential backoff recovery.
+  * **Alibaba Qwen Omni Realtime (`qwen3.8-omni-flash-realtime` / `qwen3.5-omni-*`)**: Native browser **WebRTC** integration via direct SDP exchange and DataChannel event sync — supporting Beijing and Singapore Model Studio regions, Workspace ID routing, 13 built-in voices with one-click auditioning, and zero-idle-token on-demand video frames.
+  * **Quota-Saver Mode (On by Default)**: Client-side voice-activity Silence Gate cuts idle audio upload by over 95%, while relying on lightweight DOM snapshots and invoking screenshots only when visual inspection is required.
 * **Floating Dynamic Island & Persistent Offscreen Host**
-  * **Non-Intrusive Overlay**: Preserves the full webpage viewport while keeping Gemini Live audio streams alive across tab switches and page navigations via an MV3 Offscreen document.
+  * **Non-Intrusive Overlay**: Preserves the full webpage viewport while keeping real-time voice streams alive across tab switches and page navigations via an MV3 Offscreen document.
   * **Flexible Placement & Sizing**: Supports full-viewport 2D dragging with persisted coordinates, automatic upward drawer expansion near the bottom edge, and a fixed pill width configurable from `220 px` to `460 px` with live preview.
   * **Streamlined Controls**: Features a dedicated right-side action strip for menu expansion, microphone mute, and session start/pause, paired with spring open/close animations and a right-edge Settings panel.
 * **Capybara Virtual Cursor & Quiet-by-Default Execution**
-  * **Visual Pointer Feedback**: Displays a custom cartoon Capybara cursor with smooth cross-tab movement, click ripple animations, and dark-mode contrast enhancement. Automatically hides during active video playback and wakes whenever a reply bubble anchors to it.
+  * **Visual Pointer Feedback**: Displays a custom cartoon Capybara cursor with smooth cross-tab movement, brief target highlights, click ripples, and dark-mode contrast enhancement. Automatically hides during active video playback and wakes whenever a reply bubble anchors to it.
   * **Quiet Operation**: Routine browser actions complete silently with subtle audio feedback. Semi-transparent speech bubbles appear only when answering questions, summarizing pages, prompting for confirmation, or reporting errors.
   * **Proactive Page Handling**: Automatically dismisses lingering search suggestion dropdowns after form submission and detects login walls to request user confirmation before signing in.
-* **Quota-Saver Live Voice, Hot-Reconnect & Multi-Tab Control**
-  * **Client-Side Silence Gate & On-Demand Vision**: Uses voice-activity gating with pre-roll buffering and trailing hangover to cut idle audio upload by over 95%, while relying on lightweight DOM snapshots and invoking screenshots only when visual inspection is needed.
-  * **Seamless Session Reconnection**: Combines `sessionResumption`, `contextWindowCompression`, proactive `goAway` handover, and exponential backoff recovery to maintain long Live sessions without dropping audio.
-  * **Cross-Tab Orchestration**: Lists open tabs, switches or closes tabs by fuzzy title or site alias, and reads up to four tabs in parallel for comparison and summarization.
-* **Multi-Provider Text Mode**
-  * Built-in presets in **Settings → Basic** for **Google Gemini**, **DeepSeek**, **Kimi / Moonshot**, **Qwen**, **Zhipu GLM**, and **OpenAI / Custom Compatible** endpoints.
-  * Stores API keys, base URLs, and model selections independently per provider, with automatic compatibility handling for text-only and reasoning models.
+* **Cross-Tab Orchestration & Multi-Provider Text Mode**
+  * **Multi-Tab Control**: Lists open tabs, switches or closes tabs by fuzzy title or site alias, and reads up to four tabs in parallel for comparison and summarization.
+  * **Multi-Provider Presets**: Built-in support in **Settings → Basic** for **Google Gemini**, **Qwen**, **DeepSeek**, **Kimi / Moonshot**, **Zhipu GLM**, and **OpenAI / Custom Compatible** endpoints with independent per-provider credential storage and reasoning-model compatibility.
 * **Hybrid Perception, `iframe` Support & Bilingual UI**
   * Extracts interactive controls across open Shadow DOM, same-origin and cross-origin `<iframe>`s, native `<select>` options, and icon-only buttons, with unified `0–1000` viewport coordinates, per-site path memory, Safe Mode confirmation prompts, and full English / Chinese switching.
 
@@ -67,7 +67,10 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 
 ### 3. Configure & Launch
 1. Click the **CapyPilot** toolbar icon to open Settings on first launch.
-2. Select a **Provider**, paste your API key, and click **Save**.
+2. Select a **Provider**:
+   * **Google Gemini**: Paste your Gemini API key and click **Save** for Gemini Live voice and text automation.
+   * **Qwen**: Paste your Alibaba Cloud Model Studio API key, select **Region** (`Beijing` or `Singapore`), enter your **Workspace ID** (required for `qwen3.8-omni-flash-realtime`), click **Preview** to verify audio, and **Save**.
+   * **DeepSeek / Kimi / Zhipu GLM / OpenAI**: Paste your API key and save for multi-step text automation.
 3. Open any standard `http://` or `https://` webpage and click the toolbar icon to summon the Dynamic Island. Click the icon again or press `✕` inside the drawer to hide it across all tabs.
 
 > **Notes:**
@@ -80,21 +83,22 @@ git clone https://github.com/TimThereis3n/CapyPilot.git
 
 ```text
 CapyPilot/
-├── manifest.json          # Manifest V3 configuration (Chrome & Edge)
-├── background.js          # Service Worker: Dynamic Island state, Offscreen lifecycle, multi-tab/iframe routing & storage proxy
-├── offscreen.html/js      # Persistent MV3 Offscreen host for Live audio streams, text execution & audio feedback
-├── content.js             # Shadow DOM Dynamic Island, virtual cursor, speech bubbles, DOM/iframe perception & action executor
-├── live-session.js        # Gemini Live WebSocket client: Silence Gate VAD, hot-reconnect, quiet gate & multi-tab tools
-├── llm-client.js          # Multi-provider client for Gemini Interactions API and OpenAI-compatible endpoints
-├── agent-engine.js        # Multi-step text-mode planning, verification & recovery loop
-├── sidepanel.html/css/js  # Dedicated Settings UI with per-provider profiles & live island width preview
-├── i18n.js                # English & Chinese localization
-├── site-memory.js         # Per-domain learned navigation path store
-├── voice-controller.js    # Single-shot audio capture & Web Speech fallback
-├── tts-controller.js      # Browser natural voices & Gemini TTS / Voice Design
-├── mic-permission.html/js # One-time microphone authorization page
-├── assets/ & icons/       # Mascot artwork & extension icons
-└── docs/                  # Preview screenshot & subtitled demo video
+├── manifest.json              # Manifest V3 configuration (Chrome & Edge)
+├── background.js              # Service Worker: Dynamic Island state, Offscreen lifecycle, multi-tab/iframe routing & storage proxy
+├── offscreen.html/js          # Persistent MV3 Offscreen host dispatching Gemini Live, Qwen WebRTC & text execution
+├── content.js                 # Shadow DOM Dynamic Island, virtual cursor, speech bubbles, DOM/iframe perception & action executor
+├── live-session.js            # Gemini Live WebSocket client & shared live tool executor / quiet-gate engine
+├── qwen-realtime-session.js   # Alibaba Qwen Omni Realtime native WebRTC adapter (SDP, DataChannel, on-demand video & voice preview)
+├── llm-client.js              # Multi-provider client for Gemini Interactions API and OpenAI-compatible endpoints
+├── agent-engine.js            # Multi-step text-mode planning, verification & recovery loop
+├── sidepanel.html/css/js      # Dedicated Settings UI with per-provider profiles & live island width preview
+├── i18n.js                    # English & Chinese localization
+├── site-memory.js             # Per-domain learned navigation path store
+├── voice-controller.js        # Single-shot audio capture & Web Speech fallback
+├── tts-controller.js          # Browser natural voices & Gemini TTS / Voice Design
+├── mic-permission.html/js     # One-time microphone authorization page
+├── assets/ & icons/           # Mascot artwork & extension icons
+└── docs/                      # Preview screenshot & subtitled demo video
 ```
 
 ---
@@ -103,9 +107,10 @@ CapyPilot/
 
 | Mode | Providers & Models | Capabilities |
 | :--- | :--- | :--- |
-| **Live Voice** | Google Gemini · `gemini-live-1` | Bidirectional real-time audio streaming, tool calling, Silence Gate & hot-reconnect |
-| **Text Automation** | Google Gemini · DeepSeek · Kimi / Moonshot · Qwen · Zhipu GLM · OpenAI / Custom | Multi-step browser automation with per-provider credential memory & reasoning model support |
-| **TTS & Voice Preview** | Gemini TTS · Edge / Browser Natural Voices | Voice auditioning, optional text-mode readback & custom voice design |
+| **Live Voice (WebSocket)** | Google Gemini · `gemini-live-1` | Bidirectional real-time audio streaming, tool calling, Silence Gate & hot-reconnect |
+| **Live Voice (WebRTC)** | Alibaba Qwen · `qwen3.8-omni-flash-realtime` · `qwen3.5-omni-flash-realtime` · `qwen3.5-omni-plus-realtime` | Zero-backend browser WebRTC audio, Beijing/Singapore Workspace routing, function calling, on-demand video frames & 13 voices |
+| **Text Automation** | Google Gemini · Qwen · DeepSeek · Kimi / Moonshot · Zhipu GLM · OpenAI / Custom | Multi-step browser automation with per-provider credential memory & reasoning model support |
+| **TTS & Voice Preview** | Qwen WebRTC Preview · Gemini TTS · Edge / Browser Natural Voices | One-click voice auditioning, optional text-mode readback & custom voice design |
 
 ---
 

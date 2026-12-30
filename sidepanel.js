@@ -7,7 +7,10 @@ import { SiteMemoryStore } from "./site-memory.js";
 import { VoiceController } from "./voice-controller.js";
 import { TtsPlayer, createGeminiDesignedVoice } from "./tts-controller.js";
 import { GeminiLiveSession, LiveVoicePreviewer, playBubblePop } from "./live-session.js";
+import { QwenRealtimeSession, QwenVoicePreviewer, QWEN_LIVE_VOICES } from "./qwen-realtime-session.js";
 import { resolveLang, t, applyStaticI18n } from "./i18n.js";
+
+const GEMINI_LIVE_VOICES = ["Fola", "Kore", "Aoede", "Leda", "Zephyr", "Puck", "Fenrir"];
 
 const DEFAULT_CONFIG = {
   lang: "auto",
@@ -15,6 +18,10 @@ const DEFAULT_CONFIG = {
   apiKey: "",
   baseUrl: "https://api.openai.com/v1",
   model: "gemini-helium",
+  qwenRealtimeModel: "qwen3.8-omni-flash-realtime",
+  qwenRegion: "cn-beijing",
+  qwenWorkspaceId: "",
+  qwenLiveVoice: "Tina",
   visionMode: "auto",
   liveVoice: "Fola",
   liveAutoVision: false,
@@ -70,6 +77,10 @@ const baseUrlField = document.getElementById("baseUrlField");
 const baseUrlInput = document.getElementById("baseUrlInput");
 const geminiModelSelect = document.getElementById("geminiModelSelect");
 const openaiModelInput = document.getElementById("openaiModelInput");
+const qwenRealtimeFields = document.getElementById("qwenRealtimeFields");
+const qwenRealtimeModelSelect = document.getElementById("qwenRealtimeModelSelect");
+const qwenRegionSelect = document.getElementById("qwenRegionSelect");
+const qwenWorkspaceIdInput = document.getElementById("qwenWorkspaceIdInput");
 const visionModeSelect = document.getElementById("visionModeSelect");
 const liveVoiceSelect = document.getElementById("liveVoiceSelect");
 const previewLiveVoiceBtn = document.getElementById("previewLiveVoiceBtn");
@@ -134,6 +145,14 @@ let currentUiState = "idle";
 const memoryStore = new SiteMemoryStore();
 const ttsPlayer = new TtsPlayer();
 const livePreviewer = new LiveVoicePreviewer();
+const qwenPreviewer = new QwenVoicePreviewer();
+
+function getActiveLiveVoiceName(cfg = currentConfig) {
+  if (cfg && cfg.provider === "qwen") {
+    return cfg.qwenLiveVoice || "Tina";
+  }
+  return (cfg && cfg.liveVoice) || "Fola";
+}
 
 let activeUserCaption = null;
 let activeModelCaption = null;
@@ -167,7 +186,7 @@ function applyLanguage(pref) {
   syncProviderUI();
   syncVisionToggleUI(liveSession.autoVision);
   if (liveSession.isActive) {
-    livePill.textContent = tr("live_label_active", { voice: currentConfig.liveVoice || "Fola" });
+    livePill.textContent = tr("live_label_active", { voice: getActiveLiveVoiceName() });
     updateLiveStats();
   } else {
     setStatus(currentUiState, currentUiState === "waiting_user" && !currentConfig.apiKey ? tr("status_need_key") : tr("status_ready"));
@@ -251,7 +270,7 @@ function updateMetrics(metrics) {
 function updateLiveStats() {
   renderStatsStrip(
     tr("stats_live", {
-      voice: currentConfig.liveVoice || "Fola",
+      voice: getActiveLiveVoiceName(),
       actions: liveActionCount,
       shots: liveShotCount,
       auto: liveSession.autoVision ? tr("stats_live_auto_tag") : "",
@@ -365,7 +384,7 @@ function updateLiveCaption(kind, text, finalize = false) {
   if (!holder) {
     holder = appendMessage({
       role: isUser ? "user" : "assistant",
-      label: isUser ? tr("msg_you_voice") : `CapyPilot · ${currentConfig.liveVoice || "Fola"}`,
+      label: isUser ? tr("msg_you_voice") : `CapyPilot · ${getActiveLiveVoiceName()}`,
       text
     });
     if (isUser) activeUserCaption = holder;
@@ -417,114 +436,173 @@ bindSegmentedTabs(
   }
 );
 
-// --- True Bidirectional Live Voice Stream ---
-const liveSession = new GeminiLiveSession({
+// --- True Bidirectional Live Voice Stream (Gemini Live + Qwen Omni WebRTC) ---
+function handleSidepanelLiveEvent(evt) {
+  switch (evt.type) {
+    case "live_state": {
+      const isLive = evt.state === "live";
+      const isConnecting = evt.state === "connecting";
+      liveBar.classList.toggle("hidden", !isLive && !isConnecting);
+      liveCallBtn.classList.toggle("hidden", isLive);
+      pttBtn.classList.toggle("hidden", isLive);
+      liveCallBtn.classList.toggle("active", isConnecting);
+      liveCallText.textContent = isConnecting ? tr("status_connecting") : tr("btn_live_call");
+      livePill.textContent = isLive
+        ? tr("live_label_active", { voice: getActiveLiveVoiceName() })
+        : tr("live_label_connecting");
+      setStatus(isLive ? "live" : isConnecting ? "thinking" : "idle", isLive ? tr("status_live") : evt.message);
+      if (isConnecting) {
+        liveActionCount = 0;
+        liveShotCount = 0;
+        updateLiveStats();
+      } else if (isLive) {
+        updateLiveStats();
+      }
+      if (evt.state === "idle") {
+        activeUserCaption = null;
+        activeModelCaption = null;
+        confirmCard.classList.add("hidden");
+      }
+      break;
+    }
+    case "live_reconnecting": {
+      liveBar.classList.remove("hidden");
+      livePill.textContent = tr("live_label_reconnecting");
+      setStatus("thinking", tr("status_reconnecting"));
+      appendTrace(tr("trace_reconnecting", { attempt: evt.attempt || 1 }), "warn");
+      break;
+    }
+    case "live_reconnected": {
+      livePill.textContent = tr("live_label_active", { voice: getActiveLiveVoiceName() });
+      setStatus("live", tr("status_live"));
+      appendTrace(tr("trace_reconnected"));
+      updateLiveStats();
+      break;
+    }
+    case "auto_vision_changed":
+      syncVisionToggleUI(evt.enabled);
+      if (liveSession.isActive) updateLiveStats();
+      break;
+    case "desktop_audio_status":
+      if (evt.active) {
+        appendTrace(tr("trace_desktop_audio_on"));
+      } else if (evt.reason === "no_audio_track") {
+        appendTrace(tr("trace_desktop_audio_no_track"), "warn");
+      } else if (evt.reason === "cancelled") {
+        appendTrace(tr("trace_desktop_audio_cancelled"), "warn");
+      } else if (evt.reason === "ended") {
+        appendTrace(tr("trace_desktop_audio_ended"), "warn");
+      }
+      if (liveSession.isActive) updateLiveStats();
+      break;
+    case "level":
+      liveMeterBar.style.width = `${Math.round((evt.level || 0) * 100)}%`;
+      break;
+    case "mute_changed":
+      liveMuteBtn.classList.toggle("muted", evt.muted);
+      liveMuteBtn.innerHTML = evt.muted ? SVG_MIC_OFF : SVG_MIC;
+      break;
+    case "caption_user_live":
+      updateLiveCaption("user", evt.text, false);
+      break;
+    case "caption_user_final":
+      updateLiveCaption("user", evt.text, true);
+      break;
+    case "caption_model_live":
+      updateLiveCaption("model", evt.text, false);
+      break;
+    case "caption_model_final":
+      updateLiveCaption("model", evt.text, true);
+      break;
+    case "live_interrupted":
+      appendTrace(tr("trace_interrupted"), "steer");
+      break;
+    case "live_tool":
+      liveActionCount += 1;
+      updateLiveStats();
+      appendTrace(`${evt.title.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "")}${evt.detail ? ` · ${evt.detail}` : ""}`);
+      break;
+    case "live_vision":
+      liveShotCount += 1;
+      updateLiveStats();
+      if (!evt.auto) {
+        appendTrace(tr("trace_vision_pushed", { reason: evt.reason }), "warn");
+      }
+      break;
+    case "confirm_required":
+      confirmDesc.textContent = tr("confirm_desc", { target: evt.targetLabel, reason: evt.action.reason });
+      confirmCard.classList.remove("hidden");
+      break;
+    case "live_log":
+      appendTrace(`${evt.title} · ${evt.detail}`, evt.level || "");
+      break;
+  }
+}
+
+const sideSessionInit = {
   bridge: browserBridge,
   memoryStore,
   onNeedPermission: openMicPermissionTab,
-  onEvent(evt) {
-    switch (evt.type) {
-      case "live_state": {
-        const isLive = evt.state === "live";
-        const isConnecting = evt.state === "connecting";
-        liveBar.classList.toggle("hidden", !isLive && !isConnecting);
-        liveCallBtn.classList.toggle("hidden", isLive);
-        pttBtn.classList.toggle("hidden", isLive);
-        liveCallBtn.classList.toggle("active", isConnecting);
-        liveCallText.textContent = isConnecting ? tr("status_connecting") : tr("btn_live_call");
-        livePill.textContent = isLive
-          ? tr("live_label_active", { voice: currentConfig.liveVoice || "Fola" })
-          : tr("live_label_connecting");
-        setStatus(isLive ? "live" : isConnecting ? "thinking" : "idle", isLive ? tr("status_live") : evt.message);
-        if (isConnecting) {
-          liveActionCount = 0;
-          liveShotCount = 0;
-          updateLiveStats();
-        } else if (isLive) {
-          updateLiveStats();
-        }
-        if (evt.state === "idle") {
-          activeUserCaption = null;
-          activeModelCaption = null;
-          confirmCard.classList.add("hidden");
-        }
-        break;
-      }
-      case "live_reconnecting": {
-        liveBar.classList.remove("hidden");
-        livePill.textContent = tr("live_label_reconnecting");
-        setStatus("thinking", tr("status_reconnecting"));
-        appendTrace(tr("trace_reconnecting", { attempt: evt.attempt || 1 }), "warn");
-        break;
-      }
-      case "live_reconnected": {
-        livePill.textContent = tr("live_label_active", { voice: currentConfig.liveVoice || "Fola" });
-        setStatus("live", tr("status_live"));
-        appendTrace(tr("trace_reconnected"));
-        updateLiveStats();
-        break;
-      }
-      case "auto_vision_changed":
-        syncVisionToggleUI(evt.enabled);
-        if (liveSession.isActive) updateLiveStats();
-        break;
-      case "desktop_audio_status":
-        if (evt.active) {
-          appendTrace(tr("trace_desktop_audio_on"));
-        } else if (evt.reason === "no_audio_track") {
-          appendTrace(tr("trace_desktop_audio_no_track"), "warn");
-        } else if (evt.reason === "cancelled") {
-          appendTrace(tr("trace_desktop_audio_cancelled"), "warn");
-        } else if (evt.reason === "ended") {
-          appendTrace(tr("trace_desktop_audio_ended"), "warn");
-        }
-        if (liveSession.isActive) updateLiveStats();
-        break;
-      case "level":
-        liveMeterBar.style.width = `${Math.round((evt.level || 0) * 100)}%`;
-        break;
-      case "mute_changed":
-        liveMuteBtn.classList.toggle("muted", evt.muted);
-        liveMuteBtn.innerHTML = evt.muted ? SVG_MIC_OFF : SVG_MIC;
-        break;
-      case "caption_user_live":
-        updateLiveCaption("user", evt.text, false);
-        break;
-      case "caption_user_final":
-        updateLiveCaption("user", evt.text, true);
-        break;
-      case "caption_model_live":
-        updateLiveCaption("model", evt.text, false);
-        break;
-      case "caption_model_final":
-        updateLiveCaption("model", evt.text, true);
-        break;
-      case "live_interrupted":
-        appendTrace(tr("trace_interrupted"), "steer");
-        break;
-      case "live_tool":
-        liveActionCount += 1;
-        updateLiveStats();
-        appendTrace(`${evt.title.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "")}${evt.detail ? ` · ${evt.detail}` : ""}`);
-        break;
-      case "live_vision":
-        liveShotCount += 1;
-        updateLiveStats();
-        // Keep silent auto-pushed frames quiet in timeline; only show manual/tool-triggered frames
-        if (!evt.auto) {
-          appendTrace(tr("trace_vision_pushed", { reason: evt.reason }), "warn");
-        }
-        break;
-      case "confirm_required":
-        confirmDesc.textContent = tr("confirm_desc", { target: evt.targetLabel, reason: evt.action.reason });
-        confirmCard.classList.remove("hidden");
-        break;
-      case "live_log":
-        appendTrace(`${evt.title} · ${evt.detail}`, evt.level || "");
-        break;
+  onEvent: handleSidepanelLiveEvent
+};
+
+const geminiSideSession = new GeminiLiveSession(sideSessionInit);
+const qwenSideSession = new QwenRealtimeSession(sideSessionInit);
+let activeSideSession = geminiSideSession;
+
+const liveSession = {
+  get isActive() {
+    return activeSideSession.isActive;
+  },
+  get muted() {
+    return activeSideSession.muted;
+  },
+  get autoVision() {
+    return activeSideSession.autoVision;
+  },
+  set autoVision(v) {
+    geminiSideSession.autoVision = Boolean(v);
+    qwenSideSession.autoVision = Boolean(v);
+  },
+  get silenceGate() {
+    return activeSideSession.silenceGate;
+  },
+  set silenceGate(v) {
+    geminiSideSession.silenceGate = Boolean(v);
+    qwenSideSession.silenceGate = Boolean(v);
+  },
+  get desktopAudioActive() {
+    return activeSideSession.desktopAudioActive;
+  },
+  async start(cfg) {
+    const target = cfg && cfg.provider === "qwen" ? qwenSideSession : geminiSideSession;
+    if (activeSideSession !== target && activeSideSession.isActive) {
+      activeSideSession.stop();
     }
+    activeSideSession = target;
+    return activeSideSession.start(cfg);
+  },
+  stop(msg) {
+    if (geminiSideSession.isActive) geminiSideSession.stop(msg);
+    if (qwenSideSession.isActive) qwenSideSession.stop(msg);
+  },
+  setMuted(m) {
+    activeSideSession.setMuted(m);
+  },
+  setAutoVision(enabled, opts) {
+    activeSideSession.setAutoVision(enabled, opts);
+  },
+  sendText(text, fallback) {
+    return activeSideSession.sendText(text, fallback);
+  },
+  resolveConfirmation(approved) {
+    geminiSideSession.resolveConfirmation(approved);
+    qwenSideSession.resolveConfirmation(approved);
+  },
+  notifyPageChanged(reason, extra) {
+    if (activeSideSession.isActive) activeSideSession.notifyPageChanged(reason, extra);
   }
-});
+};
 
 // Listen for event-driven page/tab changes broadcast by background.js during Live calls
 chrome.runtime.onMessage.addListener((msg) => {
@@ -790,6 +868,7 @@ async function renderLibrary() {
 
 function closeSheets() {
   livePreviewer.stop();
+  qwenPreviewer.stop();
   libraryPanel.classList.add("hidden");
   settingsPanel.classList.add("hidden");
   libraryToggleBtn.classList.remove("active");
@@ -848,7 +927,7 @@ const PROVIDER_UI_PRESETS = {
   qwen: {
     baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     defaultModel: "qwen-plus",
-    models: ["qwen-plus", "qwen-turbo", "qwen-max", "qwen-vl-max"],
+    models: ["qwen-plus", "qwen3.5-plus", "qwen-turbo", "qwen-max", "qwen-vl-max"],
     keyUrl: "https://bailian.console.aliyun.com/?apiKey=1"
   },
   zhipu: {
@@ -869,17 +948,41 @@ const providerModelList = document.getElementById("providerModelList");
 const liveVoiceField = document.getElementById("liveVoiceField");
 let activeProviderDraft = "gemini";
 
+function populateLiveVoiceSelect(provider, preferredVoice = "") {
+  if (!liveVoiceSelect) return;
+  const isQwen = provider === "qwen";
+  const voices = isQwen ? QWEN_LIVE_VOICES : GEMINI_LIVE_VOICES;
+  const fallback = isQwen ? "Tina" : "Fola";
+  liveVoiceSelect.innerHTML = voices.map((v) => `<option value="${v}">${v}</option>`).join("");
+  liveVoiceSelect.value = voices.includes(preferredVoice) ? preferredVoice : fallback;
+}
+
 function stashCurrentProviderProfile(providerId) {
   if (!providerId) return;
   if (!currentConfig.providerProfiles || typeof currentConfig.providerProfiles !== "object") {
     currentConfig.providerProfiles = {};
   }
   const isGemini = providerId === "gemini";
-  currentConfig.providerProfiles[providerId] = {
+  const isQwen = providerId === "qwen";
+  const profile = {
     apiKey: apiKeyInput.value.trim(),
     baseUrl: isGemini ? "" : baseUrlInput.value.trim(),
     model: isGemini ? geminiModelSelect.value : openaiModelInput.value.trim()
   };
+  if (isGemini && liveVoiceSelect && GEMINI_LIVE_VOICES.includes(liveVoiceSelect.value)) {
+    profile.liveVoice = liveVoiceSelect.value;
+    currentConfig.liveVoice = liveVoiceSelect.value;
+  }
+  if (isQwen) {
+    profile.qwenRealtimeModel = qwenRealtimeModelSelect?.value || "qwen3.8-omni-flash-realtime";
+    profile.qwenRegion = qwenRegionSelect?.value || "cn-beijing";
+    profile.qwenWorkspaceId = qwenWorkspaceIdInput?.value.trim() || "";
+    if (liveVoiceSelect && QWEN_LIVE_VOICES.includes(liveVoiceSelect.value)) {
+      profile.qwenLiveVoice = liveVoiceSelect.value;
+      currentConfig.qwenLiveVoice = liveVoiceSelect.value;
+    }
+  }
+  currentConfig.providerProfiles[providerId] = profile;
 }
 
 function syncProviderUI({ fromChange = false } = {}) {
@@ -887,6 +990,8 @@ function syncProviderUI({ fromChange = false } = {}) {
   const provider = providerSelect.value || "gemini";
   const preset = PROVIDER_UI_PRESETS[provider] || PROVIDER_UI_PRESETS.openai;
   const isGemini = provider === "gemini";
+  const isQwen = provider === "qwen";
+  const supportsLive = isGemini || isQwen;
 
   if (fromChange && prevProvider && prevProvider !== provider) {
     stashCurrentProviderProfile(prevProvider);
@@ -899,13 +1004,38 @@ function syncProviderUI({ fromChange = false } = {}) {
       baseUrlInput.value = (savedProfile && savedProfile.baseUrl) || preset.baseUrl;
       openaiModelInput.value = (savedProfile && savedProfile.model) || preset.defaultModel;
     }
+    if (isQwen) {
+      if (qwenRealtimeModelSelect) {
+        qwenRealtimeModelSelect.value =
+          (savedProfile && savedProfile.qwenRealtimeModel) ||
+          currentConfig.qwenRealtimeModel ||
+          "qwen3.8-omni-flash-realtime";
+      }
+      if (qwenRegionSelect) {
+        qwenRegionSelect.value =
+          (savedProfile && savedProfile.qwenRegion) || currentConfig.qwenRegion || "cn-beijing";
+      }
+      if (qwenWorkspaceIdInput) {
+        qwenWorkspaceIdInput.value =
+          (savedProfile && savedProfile.qwenWorkspaceId) || currentConfig.qwenWorkspaceId || "";
+      }
+    }
   }
   activeProviderDraft = provider;
 
   baseUrlField.classList.toggle("hidden", isGemini);
   geminiModelSelect.classList.toggle("hidden", !isGemini);
   openaiModelInput.classList.toggle("hidden", isGemini);
-  if (liveVoiceField) liveVoiceField.classList.toggle("hidden", !isGemini);
+  if (qwenRealtimeFields) qwenRealtimeFields.classList.toggle("hidden", !isQwen);
+  if (liveVoiceField) liveVoiceField.classList.toggle("hidden", !supportsLive);
+  if (supportsLive) {
+    const savedProfile = (currentConfig.providerProfiles && currentConfig.providerProfiles[provider]) || null;
+    const preferredVoice = isQwen
+      ? (savedProfile && savedProfile.qwenLiveVoice) || currentConfig.qwenLiveVoice || "Tina"
+      : (savedProfile && savedProfile.liveVoice) || currentConfig.liveVoice || "Fola";
+    populateLiveVoiceSelect(provider, preferredVoice);
+  }
+  if (liveVoiceStatus) liveVoiceStatus.textContent = "";
 
   apiKeyInput.placeholder = isGemini ? tr("ph_api_key_gemini") : tr("ph_api_key_openai");
   if (!isGemini) {
@@ -934,7 +1064,14 @@ function collectDraftConfig() {
   const provider = providerSelect.value || "gemini";
   const preset = PROVIDER_UI_PRESETS[provider] || PROVIDER_UI_PRESETS.openai;
   const isGemini = provider === "gemini";
+  const isQwen = provider === "qwen";
   stashCurrentProviderProfile(provider);
+  const geminiVoice = isGemini
+    ? liveVoiceSelect.value || "Fola"
+    : currentConfig.liveVoice || "Fola";
+  const qwenVoice = isQwen
+    ? liveVoiceSelect.value || "Tina"
+    : currentConfig.qwenLiveVoice || "Tina";
   return {
     ...currentConfig,
     lang: languageSelect.value || "auto",
@@ -944,9 +1081,19 @@ function collectDraftConfig() {
     model: isGemini
       ? geminiModelSelect.value || "gemini-helium"
       : openaiModelInput.value.trim() || preset.defaultModel,
+    qwenRealtimeModel: isQwen
+      ? qwenRealtimeModelSelect?.value || "qwen3.8-omni-flash-realtime"
+      : currentConfig.qwenRealtimeModel || "qwen3.8-omni-flash-realtime",
+    qwenRegion: isQwen
+      ? qwenRegionSelect?.value || "cn-beijing"
+      : currentConfig.qwenRegion || "cn-beijing",
+    qwenWorkspaceId: isQwen
+      ? qwenWorkspaceIdInput?.value.trim() || ""
+      : currentConfig.qwenWorkspaceId || "",
+    qwenLiveVoice: qwenVoice,
     providerProfiles: { ...(currentConfig.providerProfiles || {}) },
     visionMode: visionModeSelect.value,
-    liveVoice: liveVoiceSelect.value || "Fola",
+    liveVoice: geminiVoice,
     liveSilenceGate: liveSilenceGateCheckbox ? liveSilenceGateCheckbox.checked : true,
     liveAutoVision: liveAutoVisionCheckbox.checked,
     quotaSaverV2Applied: true,
@@ -1001,8 +1148,20 @@ async function loadSettings() {
   const initPreset = PROVIDER_UI_PRESETS[initProvider] || PROVIDER_UI_PRESETS.openai;
   apiKeyInput.value = currentConfig.apiKey || "";
   baseUrlInput.value = currentConfig.baseUrl || initPreset.baseUrl || "";
+  if (qwenRealtimeModelSelect) {
+    qwenRealtimeModelSelect.value = currentConfig.qwenRealtimeModel || "qwen3.8-omni-flash-realtime";
+  }
+  if (qwenRegionSelect) {
+    qwenRegionSelect.value = currentConfig.qwenRegion || "cn-beijing";
+  }
+  if (qwenWorkspaceIdInput) {
+    qwenWorkspaceIdInput.value = currentConfig.qwenWorkspaceId || "";
+  }
   visionModeSelect.value = currentConfig.visionMode || "auto";
-  liveVoiceSelect.value = currentConfig.liveVoice || "Fola";
+  populateLiveVoiceSelect(
+    initProvider,
+    initProvider === "qwen" ? currentConfig.qwenLiveVoice || "Tina" : currentConfig.liveVoice || "Fola"
+  );
   if (liveSilenceGateCheckbox) liveSilenceGateCheckbox.checked = currentConfig.liveSilenceGate !== false;
   liveAutoVisionCheckbox.checked = currentConfig.liveAutoVision === true;
   liveDesktopAudioCheckbox.checked = Boolean(currentConfig.liveDesktopAudio);
@@ -1139,6 +1298,7 @@ liveCallBtn.addEventListener("click", async () => {
   voice.stop();
   ttsPlayer.stop();
   livePreviewer.stop();
+  qwenPreviewer.stop();
   try {
     await liveSession.start(getRuntimeConfig());
   } catch (err) {
@@ -1163,18 +1323,52 @@ liveHangupBtn.addEventListener("click", () => {
 });
 
 providerSelect.addEventListener("change", () => syncProviderUI({ fromChange: true }));
+if (qwenRegionSelect) {
+  qwenRegionSelect.addEventListener("change", () => {
+    if (providerSelect.value !== "qwen") return;
+    const curUrl = baseUrlInput.value.trim();
+    const isDefaultDashscope =
+      !curUrl ||
+      /^https:\/\/dashscope(-intl)?\.aliyuncs\.com\/compatible-mode\/v1\/?$/i.test(curUrl);
+    if (isDefaultDashscope) {
+      baseUrlInput.value =
+        qwenRegionSelect.value === "ap-southeast-1"
+          ? "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+          : "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    }
+  });
+}
 ttsCheckbox.addEventListener("change", syncTtsUI);
 ttsEngineSelect.addEventListener("change", syncTtsUI);
 
 previewLiveVoiceBtn.addEventListener("click", async () => {
   const draft = getRuntimeConfig(collectDraftConfig());
-  const voiceName = draft.liveVoice || "Fola";
+  const isQwen = draft.provider === "qwen";
+  const voiceName = isQwen ? draft.qwenLiveVoice || "Tina" : draft.liveVoice || "Fola";
   ttsPlayer.stop();
   livePreviewer.stop();
+  qwenPreviewer.stop();
   liveVoiceStatus.className = "vd-status";
   liveVoiceStatus.textContent = tr("preview_loading", { voice: voiceName });
   previewLiveVoiceBtn.disabled = true;
   try {
+    if (isQwen) {
+      await qwenPreviewer.preview({
+        apiKey: draft.apiKey,
+        workspaceId: draft.qwenWorkspaceId,
+        region: draft.qwenRegion,
+        baseUrl: draft.baseUrl,
+        model: draft.qwenRealtimeModel,
+        voiceName,
+        lang: activeLang,
+        onStatus: (msg) => {
+          liveVoiceStatus.textContent = msg;
+        }
+      });
+      liveVoiceStatus.textContent = tr("preview_playing", { voice: voiceName });
+      return;
+    }
+
     // Primary path: lightweight REST TTS (same preset voice catalog, no Live WS quota burn, no WS 1011)
     try {
       await ttsPlayer.speak(

@@ -486,6 +486,376 @@ export async function parseWsData(raw) {
   throw new Error("Unsupported WebSocket message format");
 }
 
+export function shouldBreakQuietGate(text = "") {
+  const clean = String(text || "").trim();
+  if (!clean) return false;
+  // Never break silence for short polite action confirmations like "已为您打开 YouTube 首页。"
+  if (
+    clean.length <= 36 &&
+    !/[?？]/.test(clean) &&
+    /^(好的[，,。！!\s]*)?(已为您|已经帮你|已帮你|帮你|已打开|已切换|已关闭|已搜索|搞定|完成|好的|没问题|ok|okay|done|sure|opened|clicked|switched|closed|navigated|searched)/i.test(
+      clean
+    )
+  ) {
+    return false;
+  }
+  if (clean.length > 42) return true;
+  if (/[?？]/.test(clean)) return true;
+  if (
+    /(登录|授权|确认|验证|失败|无法|抱歉|找不到|请问|需要你|是否|哪个|弹窗|提示|sign in|log in|login|confirm|authorize|captcha|error|sorry|unable|cannot|which one|would you like|should i)/i.test(
+      clean
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export async function getCompactPageState({ bridge, memoryStore, lang = "zh", currentTabId = null, onTabId, onUrl }) {
+  const isEn = lang === "en";
+  const snapRes = await bridge.getSnapshot(currentTabId);
+  if (!snapRes || !snapRes.ok) {
+    return { error: (snapRes && snapRes.error) || (isEn ? "Unable to read the active page" : "无法读取当前页面") };
+  }
+  const resolvedTabId = snapRes.tabId || currentTabId;
+  if (typeof onTabId === "function") onTabId(resolvedTabId);
+  const snap = snapRes.snapshot;
+  if (snap && snap.url && !snap.nonScriptable && typeof onUrl === "function") {
+    onUrl(snap.url);
+  }
+
+  let hintsText = "";
+  if (memoryStore && snap && snap.url && !snap.nonScriptable) {
+    const hints = await memoryStore.getHintsForUrl(snap.url).catch(() => []);
+    if (hints.length > 0) {
+      hintsText =
+        (isEn ? "\n[Learned Site Hints]\n" : "\n【该网站历史成功经验】\n") +
+        hints.map((h) => `- ${h.goal}: ${h.path}`).join("\n");
+    }
+  }
+  const out = {
+    page_state: formatSnapshotForPrompt(snap, lang).slice(0, 6000) + hintsText
+  };
+  if (snap && snap.loginBlocker && snap.loginBlocker.detected) {
+    out.login_blocker = snap.loginBlocker;
+  }
+  return out;
+}
+
+export async function executeLiveToolCalls({
+  functionCalls,
+  bridge,
+  memoryStore,
+  lang = "zh",
+  safeMode = true,
+  autoVision = false,
+  getCurrentTabId = () => null,
+  setCurrentTabId = () => {},
+  onStep = () => {},
+  onUrl = () => {},
+  onEmit = () => {},
+  waitForUserConfirmation = async () => false,
+  pushScreenFrame = async () => false,
+  notifyPageChanged = () => {}
+}) {
+  const isEn = lang === "en";
+  const functionResponses = [];
+  let hasPureAction = false;
+  let hasReadInfo = false;
+  let hadBlockerOrError = false;
+
+  const readState = () =>
+    getCompactPageState({
+      bridge,
+      memoryStore,
+      lang,
+      currentTabId: getCurrentTabId(),
+      onTabId: setCurrentTabId,
+      onUrl
+    });
+
+  for (const fc of functionCalls) {
+    const name = fc.name;
+    const args = fc.args || {};
+    let resultPayload = {};
+
+    try {
+      if (name === "get_page_state") {
+        onEmit("live_tool", {
+          title: isEn ? "Reading page structure" : "👀 读取当前网页结构",
+          detail: isEn ? "Extracting elements & digest" : "获取可交互元素与摘要"
+        });
+        resultPayload = await readState();
+        if (resultPayload.login_blocker || resultPayload.error) hadBlockerOrError = true;
+      } else if (name === "list_tabs") {
+        hasReadInfo = true;
+        onEmit("live_tool", {
+          title: isEn ? "List open tabs" : "📑 查看已打开标签页",
+          detail: isEn ? "Scanning current window" : "扫描当前窗口标签"
+        });
+        const res = await bridge.listTabs();
+        if (!res || !res.ok) {
+          hadBlockerOrError = true;
+          resultPayload = {
+            ok: false,
+            error: (res && res.error) || (isEn ? "Failed to list tabs" : "获取标签页列表失败")
+          };
+        } else {
+          const tabs = res.tabs || [];
+          resultPayload = {
+            ok: true,
+            count: tabs.length,
+            tabs: tabs.map((t) => ({
+              tab_id: t.id,
+              title: t.title,
+              url: t.url,
+              active: t.active,
+              previous: t.previous,
+              audible: t.audible
+            }))
+          };
+        }
+      } else if (name === "switch_tab") {
+        hasPureAction = true;
+        const query = args.query ? String(args.query).trim() : "";
+        const tabId = args.tab_id != null ? Number(args.tab_id) : null;
+        onEmit("live_tool", {
+          title: isEn ? "Switch tab" : "🔀 切换标签页",
+          detail: query || (tabId != null ? `#${tabId}` : "previous")
+        });
+        const swRes = await bridge.switchTab({ tabId, query: query || (tabId == null ? "previous" : "") });
+        if (!swRes || !swRes.ok) {
+          hadBlockerOrError = true;
+          resultPayload = {
+            ok: false,
+            error: (swRes && swRes.error) || (isEn ? "Failed to switch tab" : "切换标签页失败"),
+            tabs: swRes && swRes.tabs ? swRes.tabs.map((t) => ({ tab_id: t.id, title: t.title, url: t.url })) : undefined
+          };
+        } else {
+          setCurrentTabId((swRes.tab && swRes.tab.id) || getCurrentTabId());
+          const state = await readState();
+          if (state.login_blocker) hadBlockerOrError = true;
+          onStep({ type: "switch_tab", target: swRes.tab?.title || query });
+          resultPayload = {
+            ok: true,
+            summary: swRes.summary || (isEn ? "Switched tab" : "已切换标签页"),
+            ...state
+          };
+          if (autoVision) {
+            notifyPageChanged(isEn ? "Switched tab" : "切换标签页");
+          }
+        }
+      } else if (name === "close_tab") {
+        hasPureAction = true;
+        const query = args.query ? String(args.query).trim() : "";
+        const tabId = args.tab_id != null ? Number(args.tab_id) : null;
+        onEmit("live_tool", {
+          title: isEn ? "Close tab" : "✖ 关闭标签页",
+          detail: query || (tabId != null ? `#${tabId}` : isEn ? "Current tab" : "当前页")
+        });
+        const clRes = await bridge.closeTab({ tabId, query });
+        if (!clRes || !clRes.ok) {
+          hadBlockerOrError = true;
+          resultPayload = {
+            ok: false,
+            error: (clRes && clRes.error) || (isEn ? "Failed to close tab" : "关闭标签页失败")
+          };
+        } else {
+          setCurrentTabId((clRes.activeTab && clRes.activeTab.id) || null);
+          const state = await readState();
+          if (state.login_blocker) hadBlockerOrError = true;
+          onStep({ type: "close_tab", target: clRes.closedTab?.title || query });
+          resultPayload = {
+            ok: true,
+            summary: clRes.summary || (isEn ? "Closed tab" : "已关闭标签页"),
+            activeTab: clRes.activeTab || null,
+            ...state
+          };
+          if (autoVision) {
+            notifyPageChanged(isEn ? "Tab closed" : "关闭标签页后");
+          }
+        }
+      } else if (name === "read_tabs") {
+        hasReadInfo = true;
+        const tabIds = Array.isArray(args.tab_ids) ? args.tab_ids : [];
+        const queries = Array.isArray(args.queries) ? args.queries : [];
+        onEmit("live_tool", {
+          title: isEn ? "Compare / read tabs" : "📚 跨标签读取对比",
+          detail:
+            queries.length > 0
+              ? queries.join(", ")
+              : tabIds.length > 0
+                ? `${tabIds.length} tabs`
+                : isEn
+                  ? "Recent tabs"
+                  : "最近标签页"
+        });
+        const rdRes = await bridge.readTabs({ tabIds, queries });
+        if (!rdRes || !rdRes.ok) {
+          hadBlockerOrError = true;
+          resultPayload = {
+            ok: false,
+            error: (rdRes && rdRes.error) || (isEn ? "Failed to read tabs" : "跨标签读取失败")
+          };
+        } else {
+          resultPayload = {
+            ok: true,
+            count: (rdRes.tabs || []).length,
+            tabs: rdRes.tabs || []
+          };
+        }
+      } else if (name === "navigate_to") {
+        hasPureAction = true;
+        const url = String(args.url || "").trim();
+        const newTab = Boolean(args.new_tab);
+        onEmit("live_tool", {
+          title: newTab ? (isEn ? "Open in new tab" : "🆕 新标签打开网页") : isEn ? "Open URL" : "🌐 打开网页",
+          detail: url
+        });
+        const navRes = await bridge.navigate(url, { newTab });
+        if (!navRes || !navRes.ok) {
+          hadBlockerOrError = true;
+          resultPayload = {
+            ok: false,
+            error: (navRes && navRes.error) || (isEn ? "Navigation failed" : "跳转失败")
+          };
+        } else {
+          setCurrentTabId((navRes.tab && navRes.tab.id) || getCurrentTabId());
+          const state = await readState();
+          if (state.login_blocker) hadBlockerOrError = true;
+          onStep({ type: newTab ? "new_tab" : "navigate", value: url });
+          resultPayload = {
+            ok: true,
+            summary: newTab
+              ? isEn
+                ? `Opened ${url} in a new tab`
+                : `已在新标签页打开 ${url}`
+              : isEn
+                ? `Navigated to ${url}`
+                : `已跳转到 ${url}`,
+            ...state
+          };
+          if (autoVision) {
+            notifyPageChanged(isEn ? "Navigated page" : "跳转后页面");
+          }
+        }
+      } else if (name === "capture_screen") {
+        const reason = args.reason || (isEn ? "Inspecting screen" : "查看实时画面");
+        const pushed = await pushScreenFrame(reason, { auto: false, dedupe: false });
+        if (!pushed) hadBlockerOrError = true;
+        resultPayload = pushed
+          ? {
+              ok: true,
+              summary: isEn
+                ? "Sent the visible browser screen as a live video frame. Inspect it directly."
+                : "已将当前浏览器可见画面作为实时视频帧发送给你，请直接根据画面判断。"
+            }
+          : { ok: false, error: isEn ? "Unable to capture this page" : "当前页面无法截图" };
+      } else if (name === "browser_action") {
+        hasPureAction = true;
+        const action = {
+          type: args.action_type,
+          element_id: args.element_id,
+          x: args.x,
+          y: args.y,
+          value: args.value,
+          submit: Boolean(args.submit),
+          reason: args.reason || args.action_type
+        };
+        const detailSuffix =
+          action.type === "click_xy"
+            ? ` (${action.x},${action.y})`
+            : action.element_id
+              ? ` [${action.element_id}]`
+              : "";
+        onEmit("live_tool", { title: `⚡ ${action.reason}`, detail: `${action.type}${detailSuffix}` });
+
+        let bgRes = await bridge.executeAction(getCurrentTabId(), action, safeMode);
+        let execRes =
+          bgRes && bgRes.ok
+            ? bgRes.result
+            : { executed: false, error: (bgRes && bgRes.error) || (isEn ? "Action failed" : "执行失败") };
+
+        if (execRes && execRes.requiresConfirmation) {
+          hadBlockerOrError = true;
+          const approved = await waitForUserConfirmation(action, execRes.targetLabel);
+          if (!approved) {
+            execRes = {
+              executed: false,
+              error: isEn
+                ? `User cancelled sensitive action "${execRes.targetLabel}"`
+                : `用户取消了敏感操作「${execRes.targetLabel}」`
+            };
+          } else {
+            bgRes = await bridge.executeAction(getCurrentTabId(), { ...action, confirmed: true }, safeMode);
+            execRes =
+              bgRes && bgRes.ok
+                ? bgRes.result
+                : { executed: false, error: isEn ? "Action failed after confirmation" : "确认后执行失败" };
+          }
+        }
+
+        if (execRes && execRes.newTabId) setCurrentTabId(execRes.newTabId);
+        if (execRes && execRes.executed) {
+          onStep({
+            type: action.type,
+            target: execRes.targetLabel || action.reason,
+            value: action.value || ""
+          });
+        } else {
+          hadBlockerOrError = true;
+        }
+
+        const state = await readState();
+        const detectedBlocker = (execRes && execRes.loginBlocker) || state.login_blocker || null;
+        if (detectedBlocker && detectedBlocker.detected) {
+          hadBlockerOrError = true;
+        }
+        if (autoVision && execRes && execRes.executed && (execRes.urlChanged || execRes.domChanged)) {
+          notifyPageChanged(isEn ? "Page updated after action" : "操作后页面更新");
+        }
+        resultPayload = {
+          ok: Boolean(execRes && execRes.executed),
+          summary: execRes?.summary || execRes?.error || (isEn ? "Done" : "完成"),
+          urlChanged: Boolean(execRes?.urlChanged),
+          switchedToNewTab: Boolean(execRes?.switchedToNewTab),
+          ...(detectedBlocker && detectedBlocker.detected ? { login_blocker: detectedBlocker } : {}),
+          ...state
+        };
+      } else {
+        hadBlockerOrError = true;
+        resultPayload = { error: isEn ? `Unknown tool: ${name}` : `未知工具: ${name}` };
+      }
+    } catch (err) {
+      hadBlockerOrError = true;
+      resultPayload = { error: err && err.message ? err.message : String(err) };
+    }
+
+    functionResponses.push({
+      id: fc.id,
+      name,
+      response: resultPayload
+    });
+  }
+
+  const shouldEnableQuietGate = Boolean(hasPureAction && !hasReadInfo && !hadBlockerOrError);
+  if (shouldEnableQuietGate) {
+    playBubblePop();
+    const lastResp = functionResponses[functionResponses.length - 1];
+    if (lastResp && lastResp.response) {
+      lastResp.response.quiet_note = isEn
+        ? "Action completed visually. Stay completely silent unless there is an obstruction to clear, a login blocker, or a user question."
+        : "操作已完成且用户肉眼可见，已播放轻气泡提示音。除非还有遮挡物需顺手清理、遇到登录阻断或需要回答提问，否则保持静默不要说话。";
+    }
+  }
+
+  return {
+    functionResponses,
+    shouldEnableQuietGate,
+    hadBlockerOrError
+  };
+}
+
 export class GeminiLiveSession {
   constructor({
     bridge,
@@ -565,28 +935,7 @@ export class GeminiLiveSession {
   }
 
   shouldBreakQuietGate(text = "") {
-    const clean = String(text || "").trim();
-    if (!clean) return false;
-    // Never break silence for short polite action confirmations like "已为您打开 YouTube 首页。"
-    if (
-      clean.length <= 36 &&
-      !/[?？]/.test(clean) &&
-      /^(好的[，,。！!\s]*)?(已为您|已经帮你|已帮你|帮你|已打开|已切换|已关闭|已搜索|搞定|完成|好的|没问题|ok|okay|done|sure|opened|clicked|switched|closed|navigated|searched)/i.test(
-        clean
-      )
-    ) {
-      return false;
-    }
-    if (clean.length > 42) return true;
-    if (/[?？]/.test(clean)) return true;
-    if (
-      /(登录|授权|确认|验证|失败|无法|抱歉|找不到|请问|需要你|是否|哪个|弹窗|提示|sign in|log in|login|confirm|authorize|captcha|error|sorry|unable|cannot|which one|would you like|should i)/i.test(
-        clean
-      )
-    ) {
-      return true;
-    }
-    return false;
+    return shouldBreakQuietGate(text);
   }
 
   releaseQuietGate() {
@@ -1557,309 +1906,48 @@ export class GeminiLiveSession {
   }
 
   async getCompactStateText() {
-    const isEn = this.lang === "en";
-    const snapRes = await this.bridge.getSnapshot(this.currentTabId);
-    if (!snapRes || !snapRes.ok) {
-      return { error: (snapRes && snapRes.error) || (isEn ? "Unable to read the active page" : "无法读取当前页面") };
-    }
-    this.currentTabId = snapRes.tabId || this.currentTabId;
-    const snap = snapRes.snapshot;
-    if (snap && snap.url && !snap.nonScriptable) {
-      if (!this.firstUrl) this.firstUrl = snap.url;
-      this.lastUrl = snap.url;
-    }
-
-    let hintsText = "";
-    if (this.memoryStore && snap && snap.url && !snap.nonScriptable) {
-      const hints = await this.memoryStore.getHintsForUrl(snap.url).catch(() => []);
-      if (hints.length > 0) {
-        hintsText =
-          (isEn ? "\n[Learned Site Hints]\n" : "\n【该网站历史成功经验】\n") +
-          hints.map((h) => `- ${h.goal}: ${h.path}`).join("\n");
+    return getCompactPageState({
+      bridge: this.bridge,
+      memoryStore: this.memoryStore,
+      lang: this.lang,
+      currentTabId: this.currentTabId,
+      onTabId: (id) => {
+        this.currentTabId = id;
+      },
+      onUrl: (url) => {
+        if (!this.firstUrl) this.firstUrl = url;
+        this.lastUrl = url;
       }
-    }
-    const out = {
-      page_state: formatSnapshotForPrompt(snap, this.lang).slice(0, 6000) + hintsText
-    };
-    if (snap && snap.loginBlocker && snap.loginBlocker.detected) {
-      out.login_blocker = snap.loginBlocker;
-    }
-    return out;
+    });
   }
 
   async handleToolCalls(functionCalls) {
-    const isEn = this.lang === "en";
-    const functionResponses = [];
-    let hasPureAction = false;
-    let hasReadInfo = false;
-    let hadBlockerOrError = false;
+    const { functionResponses, shouldEnableQuietGate, hadBlockerOrError } = await executeLiveToolCalls({
+      functionCalls,
+      bridge: this.bridge,
+      memoryStore: this.memoryStore,
+      lang: this.lang,
+      safeMode: this.safeMode,
+      autoVision: this.autoVision,
+      getCurrentTabId: () => this.currentTabId,
+      setCurrentTabId: (id) => {
+        this.currentTabId = id;
+      },
+      onStep: (step) => this.sessionSteps.push(step),
+      onUrl: (url) => {
+        if (!this.firstUrl) this.firstUrl = url;
+        this.lastUrl = url;
+      },
+      onEmit: (type, payload) => this.emit(type, payload),
+      waitForUserConfirmation: (action, label) => this.waitForUserConfirmation(action, label),
+      pushScreenFrame: (reason, opts) => this.pushScreenFrame(reason, opts),
+      notifyPageChanged: (reason) => this.notifyPageChanged(reason)
+    });
 
-    for (const fc of functionCalls) {
-      const name = fc.name;
-      const args = fc.args || {};
-      let resultPayload = {};
-
-      try {
-        if (name === "get_page_state") {
-          this.emit("live_tool", {
-            title: isEn ? "Reading page structure" : "👀 读取当前网页结构",
-            detail: isEn ? "Extracting elements & digest" : "获取可交互元素与摘要"
-          });
-          resultPayload = await this.getCompactStateText();
-          if (resultPayload.login_blocker || resultPayload.error) hadBlockerOrError = true;
-        } else if (name === "list_tabs") {
-          hasReadInfo = true;
-          this.emit("live_tool", {
-            title: isEn ? "List open tabs" : "📑 查看已打开标签页",
-            detail: isEn ? "Scanning current window" : "扫描当前窗口标签"
-          });
-          const res = await this.bridge.listTabs();
-          if (!res || !res.ok) {
-            hadBlockerOrError = true;
-            resultPayload = { ok: false, error: (res && res.error) || (isEn ? "Failed to list tabs" : "获取标签页列表失败") };
-          } else {
-            const tabs = res.tabs || [];
-            resultPayload = {
-              ok: true,
-              count: tabs.length,
-              tabs: tabs.map((t) => ({
-                tab_id: t.id,
-                title: t.title,
-                url: t.url,
-                active: t.active,
-                previous: t.previous,
-                audible: t.audible
-              }))
-            };
-          }
-        } else if (name === "switch_tab") {
-          hasPureAction = true;
-          const query = args.query ? String(args.query).trim() : "";
-          const tabId = args.tab_id != null ? Number(args.tab_id) : null;
-          this.emit("live_tool", {
-            title: isEn ? "Switch tab" : "🔀 切换标签页",
-            detail: query || (tabId != null ? `#${tabId}` : "previous")
-          });
-          const swRes = await this.bridge.switchTab({ tabId, query: query || (tabId == null ? "previous" : "") });
-          if (!swRes || !swRes.ok) {
-            hadBlockerOrError = true;
-            resultPayload = {
-              ok: false,
-              error: (swRes && swRes.error) || (isEn ? "Failed to switch tab" : "切换标签页失败"),
-              tabs: swRes && swRes.tabs ? swRes.tabs.map((t) => ({ tab_id: t.id, title: t.title, url: t.url })) : undefined
-            };
-          } else {
-            this.currentTabId = (swRes.tab && swRes.tab.id) || this.currentTabId;
-            const state = await this.getCompactStateText();
-            if (state.login_blocker) hadBlockerOrError = true;
-            this.sessionSteps.push({ type: "switch_tab", target: swRes.tab?.title || query });
-            resultPayload = {
-              ok: true,
-              summary: swRes.summary || (isEn ? "Switched tab" : "已切换标签页"),
-              ...state
-            };
-            if (this.autoVision) {
-              this.notifyPageChanged(isEn ? "Switched tab" : "切换标签页");
-            }
-          }
-        } else if (name === "close_tab") {
-          hasPureAction = true;
-          const query = args.query ? String(args.query).trim() : "";
-          const tabId = args.tab_id != null ? Number(args.tab_id) : null;
-          this.emit("live_tool", {
-            title: isEn ? "Close tab" : "✖ 关闭标签页",
-            detail: query || (tabId != null ? `#${tabId}` : isEn ? "Current tab" : "当前页")
-          });
-          const clRes = await this.bridge.closeTab({ tabId, query });
-          if (!clRes || !clRes.ok) {
-            hadBlockerOrError = true;
-            resultPayload = {
-              ok: false,
-              error: (clRes && clRes.error) || (isEn ? "Failed to close tab" : "关闭标签页失败")
-            };
-          } else {
-            this.currentTabId = (clRes.activeTab && clRes.activeTab.id) || null;
-            const state = await this.getCompactStateText();
-            if (state.login_blocker) hadBlockerOrError = true;
-            this.sessionSteps.push({ type: "close_tab", target: clRes.closedTab?.title || query });
-            resultPayload = {
-              ok: true,
-              summary: clRes.summary || (isEn ? "Closed tab" : "已关闭标签页"),
-              activeTab: clRes.activeTab || null,
-              ...state
-            };
-            if (this.autoVision) {
-              this.notifyPageChanged(isEn ? "Tab closed" : "关闭标签页后");
-            }
-          }
-        } else if (name === "read_tabs") {
-          hasReadInfo = true;
-          const tabIds = Array.isArray(args.tab_ids) ? args.tab_ids : [];
-          const queries = Array.isArray(args.queries) ? args.queries : [];
-          this.emit("live_tool", {
-            title: isEn ? "Compare / read tabs" : "📚 跨标签读取对比",
-            detail: queries.length > 0 ? queries.join(", ") : tabIds.length > 0 ? `${tabIds.length} tabs` : isEn ? "Recent tabs" : "最近标签页"
-          });
-          const rdRes = await this.bridge.readTabs({ tabIds, queries });
-          if (!rdRes || !rdRes.ok) {
-            hadBlockerOrError = true;
-            resultPayload = {
-              ok: false,
-              error: (rdRes && rdRes.error) || (isEn ? "Failed to read tabs" : "跨标签读取失败")
-            };
-          } else {
-            resultPayload = {
-              ok: true,
-              count: (rdRes.tabs || []).length,
-              tabs: rdRes.tabs || []
-            };
-          }
-        } else if (name === "navigate_to") {
-          hasPureAction = true;
-          const url = String(args.url || "").trim();
-          const newTab = Boolean(args.new_tab);
-          this.emit("live_tool", {
-            title: newTab ? (isEn ? "Open in new tab" : "🆕 新标签打开网页") : isEn ? "Open URL" : "🌐 打开网页",
-            detail: url
-          });
-          const navRes = await this.bridge.navigate(url, { newTab });
-          if (!navRes || !navRes.ok) {
-            hadBlockerOrError = true;
-            resultPayload = {
-              ok: false,
-              error: (navRes && navRes.error) || (isEn ? "Navigation failed" : "跳转失败")
-            };
-          } else {
-            this.currentTabId = (navRes.tab && navRes.tab.id) || this.currentTabId;
-            const state = await this.getCompactStateText();
-            if (state.login_blocker) hadBlockerOrError = true;
-            this.sessionSteps.push({ type: newTab ? "new_tab" : "navigate", value: url });
-            resultPayload = {
-              ok: true,
-              summary: newTab
-                ? isEn
-                  ? `Opened ${url} in a new tab`
-                  : `已在新标签页打开 ${url}`
-                : isEn
-                  ? `Navigated to ${url}`
-                  : `已跳转到 ${url}`,
-              ...state
-            };
-            if (this.autoVision) {
-              this.notifyPageChanged(isEn ? "Navigated page" : "跳转后页面");
-            }
-          }
-        } else if (name === "capture_screen") {
-          const reason = args.reason || (isEn ? "Inspecting screen" : "查看实时画面");
-          const pushed = await this.pushScreenFrame(reason, { auto: false, dedupe: false });
-          if (!pushed) hadBlockerOrError = true;
-          resultPayload = pushed
-            ? {
-                ok: true,
-                summary: isEn
-                  ? "Sent the visible browser screen as a live video frame. Inspect it directly."
-                  : "已将当前浏览器可见画面作为实时视频帧发送给你，请直接根据画面判断。"
-              }
-            : { ok: false, error: isEn ? "Unable to capture this page" : "当前页面无法截图" };
-        } else if (name === "browser_action") {
-          hasPureAction = true;
-          const action = {
-            type: args.action_type,
-            element_id: args.element_id,
-            x: args.x,
-            y: args.y,
-            value: args.value,
-            submit: Boolean(args.submit),
-            reason: args.reason || args.action_type
-          };
-          const detailSuffix =
-            action.type === "click_xy"
-              ? ` (${action.x},${action.y})`
-              : action.element_id
-                ? ` [${action.element_id}]`
-                : "";
-          this.emit("live_tool", { title: `⚡ ${action.reason}`, detail: `${action.type}${detailSuffix}` });
-
-          let bgRes = await this.bridge.executeAction(this.currentTabId, action, this.safeMode);
-          let execRes =
-            bgRes && bgRes.ok
-              ? bgRes.result
-              : { executed: false, error: (bgRes && bgRes.error) || (isEn ? "Action failed" : "执行失败") };
-
-          if (execRes && execRes.requiresConfirmation) {
-            hadBlockerOrError = true;
-            const approved = await this.waitForUserConfirmation(action, execRes.targetLabel);
-            if (!approved) {
-              execRes = {
-                executed: false,
-                error: isEn
-                  ? `User cancelled sensitive action "${execRes.targetLabel}"`
-                  : `用户取消了敏感操作「${execRes.targetLabel}」`
-              };
-            } else {
-              bgRes = await this.bridge.executeAction(this.currentTabId, { ...action, confirmed: true }, this.safeMode);
-              execRes =
-                bgRes && bgRes.ok
-                  ? bgRes.result
-                  : { executed: false, error: isEn ? "Action failed after confirmation" : "确认后执行失败" };
-            }
-          }
-
-          if (execRes && execRes.newTabId) this.currentTabId = execRes.newTabId;
-          if (execRes && execRes.executed) {
-            this.sessionSteps.push({
-              type: action.type,
-              target: execRes.targetLabel || action.reason,
-              value: action.value || ""
-            });
-          } else {
-            hadBlockerOrError = true;
-          }
-
-          const state = await this.getCompactStateText();
-          const detectedBlocker = (execRes && execRes.loginBlocker) || state.login_blocker || null;
-          if (detectedBlocker && detectedBlocker.detected) {
-            hadBlockerOrError = true;
-          }
-          if (this.autoVision && execRes && execRes.executed && (execRes.urlChanged || execRes.domChanged)) {
-            this.notifyPageChanged(isEn ? "Page updated after action" : "操作后页面更新");
-          }
-          resultPayload = {
-            ok: Boolean(execRes && execRes.executed),
-            summary: execRes?.summary || execRes?.error || (isEn ? "Done" : "完成"),
-            urlChanged: Boolean(execRes?.urlChanged),
-            switchedToNewTab: Boolean(execRes?.switchedToNewTab),
-            ...(detectedBlocker && detectedBlocker.detected ? { login_blocker: detectedBlocker } : {}),
-            ...state
-          };
-        } else {
-          hadBlockerOrError = true;
-          resultPayload = { error: isEn ? `Unknown tool: ${name}` : `未知工具: ${name}` };
-        }
-      } catch (err) {
-        hadBlockerOrError = true;
-        resultPayload = { error: err && err.message ? err.message : String(err) };
-      }
-
-      functionResponses.push({
-        id: fc.id,
-        name,
-        response: resultPayload
-      });
-    }
-
-    // Quiet-by-default completion: play Sound A (Soft Water Pop) and suppress polite filler chatter
-    if (hasPureAction && !hasReadInfo && !hadBlockerOrError) {
-      playBubblePop();
+    if (shouldEnableQuietGate) {
       this.quietActionGate = true;
       this.quietAudioQueue = [];
       this.quietTextBuf = "";
-      const lastResp = functionResponses[functionResponses.length - 1];
-      if (lastResp && lastResp.response) {
-        lastResp.response.quiet_note = isEn
-          ? "Action completed visually. Stay completely silent unless there is an obstruction to clear, a login blocker, or a user question."
-          : "操作已完成且用户肉眼可见，已播放轻气泡提示音。除非还有遮挡物需顺手清理、遇到登录阻断或需要回答提问，否则保持静默不要说话。";
-      }
     } else if (hadBlockerOrError) {
       this.resetQuietGate();
     }
