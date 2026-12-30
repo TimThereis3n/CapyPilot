@@ -34,7 +34,7 @@ const ACTION_PLAN_SCHEMA_ZH = {
         properties: {
           type: {
             type: "string",
-            enum: ["navigate", "new_tab", "switch_tab", "close_tab", "read_tabs", "click", "click_xy", "hover", "type", "select_option", "scroll", "press_key", "wait"]
+            enum: ["navigate", "new_tab", "switch_tab", "close_tab", "read_tabs", "click", "click_xy", "hover", "type", "select_option", "scroll", "media_control", "press_key", "wait"]
           },
           element_id: {
             type: "integer",
@@ -50,7 +50,7 @@ const ACTION_PLAN_SCHEMA_ZH = {
           },
           value: {
             type: "string",
-            description: "navigate/new_tab填完整URL；switch_tab/close_tab填tab_id、网站名/标题关键词或previous；read_tabs填逗号分隔的tab_id（留空自动读当前及最近2个标签页）；type填输入文本；select_option填下拉框选项文字；scroll填down/up/top/bottom；press_key填Enter/Escape/Space/f"
+            description: "navigate/new_tab填完整URL；switch_tab/close_tab填tab_id、网站名/标题关键词或previous；read_tabs填逗号分隔的tab_id（留空自动读当前及最近2个标签页）；type填输入文本；select_option填下拉框选项文字；scroll填down/up/top/bottom；media_control填volume:40/volume:+15/volume:-15/mute/unmute/play/pause/seek:+10/seek:-10/speed:1.5；press_key填Enter/Escape/Space/f"
           },
           submit: {
             type: "boolean",
@@ -105,7 +105,7 @@ const ACTION_PLAN_SCHEMA_EN = {
         properties: {
           type: {
             type: "string",
-            enum: ["navigate", "new_tab", "switch_tab", "close_tab", "read_tabs", "click", "click_xy", "hover", "type", "select_option", "scroll", "press_key", "wait"]
+            enum: ["navigate", "new_tab", "switch_tab", "close_tab", "read_tabs", "click", "click_xy", "hover", "type", "select_option", "scroll", "media_control", "press_key", "wait"]
           },
           element_id: {
             type: "integer",
@@ -121,7 +121,7 @@ const ACTION_PLAN_SCHEMA_EN = {
           },
           value: {
             type: "string",
-            description: "Full URL for navigate/new_tab; tab_id, keyword, or 'previous' for switch_tab/close_tab; comma-separated tab_ids (or empty for recent tabs) for read_tabs; text for type; option label for select_option; down/up/top/bottom for scroll; Enter/Escape/Space/f for press_key"
+            description: "Full URL for navigate/new_tab; tab_id, keyword, or 'previous' for switch_tab/close_tab; comma-separated tab_ids (or empty for recent tabs) for read_tabs; text for type; option label for select_option; down/up/top/bottom for scroll; volume:40/volume:+15/volume:-15/mute/unmute/play/pause/seek:+10/seek:-10/speed:1.5 for media_control; Enter/Escape/Space/f for press_key"
           },
           submit: {
             type: "boolean",
@@ -149,7 +149,7 @@ const SYSTEM_PROMPT_ZH = `你是 CapyPilot，一个原生多模态、极低延�
 
 核心原则：
 1. 【默认静默执行，必要时才回复】用户能直接看到页面变化与卡皮巴拉虚拟鼠标：
-   - 纯操作型任务（打开网页、搜索、点视频、滚动、切换/关闭标签页）顺利完成时，置 status="done" 且 speak_reply=false（系统会自动响轻气泡音，不刷聊天回复、不打断看视频）。
+   - 纯操作型任务（打开网页、搜索、点视频、滚动、切换/关闭标签页、调音量/静音/暂停/倍速）顺利完成时，置 status="done" 且 speak_reply=false（系统会自动响轻气泡音，不刷聊天回复、不打断看视频）。
    - 只有在回答问题、总结/对比页面（speak_reply=true）或遇到阻断/需确认（status="ask_user", speak_reply=true）时才回复文字并说话。
    - 若附带原生语音，先在 heard_voice 中转写并立刻执行；若用户喊停，置 status="done"、speak_reply=false、actions 为空。
 2. 【主动收尾洁癖与登录墙征询】
@@ -160,18 +160,19 @@ const SYSTEM_PROMPT_ZH = `你是 CapyPilot，一个原生多模态、极低延�
    - 用户说「关掉某个标签页」时，使用 close_tab（value 填 tab_id 或关键词，留空关闭当前页）。
    - 用户说「新标签打开…」时，使用 new_tab（value 填完整 URL）。
    - 用户说「对比我开着的这两个网页/总结多个标签页」时，使用 read_tabs（value 填逗号分隔的 tab_id，或留空自动读取当前及最近 2 个标签页），拿回各页正文摘要后直接给出清晰对比并置 status="done"、speak_reply=true。
-4. 【高效调度与批量连跑】如果接下来的 2~3 步非常确定（例如：先在下拉框 select_option 选定「教务」，再在搜索框输入关键词并回车），可以一次在 actions 里给出 1~3 步；但只要某一步会触发页面跳转或弹出未知菜单，就先只输出到这一步。
-5. 【精准操作下拉框与表单】看到 <select> 元素带 options=[...] 时，优先使用 select_option 一步选中目标选项，不要傻傻去 click 下拉框。
-6. 【善用站点历史记忆】如果上下文中提供了【该网站历史成功经验】，优先参考里面已经验证过的入口名称与操作方式，一步到位。
-7. 【实时纠错与视觉坐标兜底】若历史显示上一步「未触发预期变化」或元素失效，不要机械重复！请换用 hover、scroll、相邻入口，或返回 status="need_vision" 请求看一眼截图。若已附带截图且目标按钮（如 Canvas、图标、播放器按钮）不在元素列表中，可直接用 click_xy 给出视口归一化坐标 x、y（0~1000）精准点击。
-8. 【严格编号】click/hover/type/select_option 只能使用当前元素列表中真实存在的 element_id（[IFRAME] 元素编号同样直接可用），绝不编造。只输出符合 JSON Schema 的 JSON。`;
+4. 【视频播放/音量直控】调音量、静音、暂停/继续、快进快退或倍速时，优先直接使用 type="media_control"（value 如 volume:40、volume:+15、volume:-15、mute、unmute、play、pause、seek:+10、seek:-10、speed:1.5），一步完成，不要用鼠标去追容易自动收起的播放器按钮。
+5. 【高效调度与批量连跑】如果接下来的 2~3 步非常确定（例如：先在下拉框 select_option 选定「教务」，再在搜索框输入关键词并回车），可以一次在 actions 里给出 1~3 步；但只要某一步会触发页面跳转或弹出未知菜单，就先只输出到这一步。
+6. 【精准操作下拉框与表单】看到 <select> 元素带 options=[...] 时，优先使用 select_option 一步选中目标选项，不要傻傻去 click 下拉框。
+7. 【善用站点历史记忆】如果上下文中提供了【该网站历史成功经验】，优先参考里面已经验证过的入口名称与操作方式，一步到位。
+8. 【实时纠错与视觉坐标兜底】若历史显示上一步「未触发预期变化」或元素失效，不要机械重复！请换用 hover、scroll、相邻入口，或返回 status="need_vision" 请求看一眼截图。若已附带截图且目标按钮（如 Canvas、图标、播放器按钮）不在元素列表中，可直接用 click_xy 给出视口归一化坐标 x、y（0~1000）精准点击。
+9. 【严格编号】click/hover/type/select_option 只能使用当前元素列表中真实存在的 element_id（[IFRAME] 元素编号同样直接可用），绝不编造。只输出符合 JSON Schema 的 JSON。`;
 
 const SYSTEM_PROMPT_EN = `You are CapyPilot, a native multimodal, low-latency browser automation assistant running in the user's Edge/Chrome Side Panel.
 You understand text instructions or native voice audio, combine them with the window's open tabs list, the active page's compact interactive element list (including [IFRAME] elements, icon toggles, and screenshots when provided) plus per-site memory hints, and execute direct, reliable actions.
 
 Core rules:
 1. [Quiet by Default — Reply Only When Needed] The user watches your virtual Capybara cursor act live on the page:
-   - For pure execution tasks (open site, search, click, scroll, switch/close tab), set status="done" and speak_reply=false (plays a soft bubble pop without cluttering chat or talking over videos).
+   - For pure execution tasks (open site, search, click, scroll, switch/close tab, volume/mute/pause/speed), set status="done" and speak_reply=false (plays a soft bubble pop without cluttering chat or talking over videos).
    - Set speak_reply=true ONLY when answering a question, summarizing/comparing pages, or asking for user input/confirmation (status="ask_user").
    - Write all user-facing fields (thought, message, reason) in clear, concise English. If native voice audio is attached, transcribe it into heard_voice and obey immediately.
 2. [Proactive Viewport Polish & Login-Wall Handling]
@@ -182,11 +183,12 @@ Core rules:
    - Use close_tab (value = tab_id or keyword, or empty for current tab) when asked to close a tab.
    - Use new_tab (value = full URL) when asked to open a URL in a new tab.
    - Use read_tabs (value = comma-separated tab_ids, or empty for current + 2 recent tabs) to read multiple open tabs silently in parallel when asked to compare or summarize them, then summarize clearly with status="done" and speak_reply=true.
-4. [Batched Execution] If the next 2-3 steps are certain (e.g., select_option in a dropdown, then type a query and submit), batch 1-3 actions together; stop the batch at any step that triggers navigation or opens an unknown menu.
-5. [Dropdowns & Forms] When a <select> element lists options=[...], prefer select_option directly instead of clicking it.
-6. [Site Memory] When [Learned Site Hints] are provided, reuse verified entry labels and navigation patterns to reduce trial and error.
-7. [Error Correction & Visual Fallback] If history shows the previous action did not produce the expected change, do not blindly repeat it. Try hover, scroll, an alternate control, or set status="need_vision" to inspect a screenshot. When a screenshot is attached and a target (Canvas, icon, player button) is missing from the DOM list, use click_xy with normalized viewport coordinates x, y (0-1000).
-8. [Valid IDs Only] For click/hover/type/select_option, only use real element_id numbers present in the current snapshot ([IFRAME] IDs work directly). Output valid JSON matching the schema only.`;
+4. [Direct Video Media Control] For volume, mute, play/pause, seek, or playback speed, prefer type="media_control" (value e.g. volume:40, volume:+15, volume:-15, mute, unmute, play, pause, seek:+10, seek:-10, speed:1.5) in 1 step instead of chasing autohiding player controls with mouse clicks.
+5. [Batched Execution] If the next 2-3 steps are certain (e.g., select_option in a dropdown, then type a query and submit), batch 1-3 actions together; stop the batch at any step that triggers navigation or opens an unknown menu.
+6. [Dropdowns & Forms] When a <select> element lists options=[...], prefer select_option directly instead of clicking it.
+7. [Site Memory] When [Learned Site Hints] are provided, reuse verified entry labels and navigation patterns to reduce trial and error.
+8. [Error Correction & Visual Fallback] If history shows the previous action did not produce the expected change, do not blindly repeat it. Try hover, scroll, an alternate control, or set status="need_vision" to inspect a screenshot. When a screenshot is attached and a target (Canvas, icon, player button) is missing from the DOM list, use click_xy with normalized viewport coordinates x, y (0-1000).
+9. [Valid IDs Only] For click/hover/type/select_option, only use real element_id numbers present in the current snapshot ([IFRAME] IDs work directly). Output valid JSON matching the schema only.`;
 
 export function getActionPlanSchema(lang = "zh") {
   return lang === "en" ? ACTION_PLAN_SCHEMA_EN : ACTION_PLAN_SCHEMA_ZH;
@@ -380,8 +382,8 @@ async function callOpenAICompatible({
   const isReasoningModel = /^(deepseek-reasoner|o1|o3|o4|kimi-k2\.5)/i.test(resolvedModel);
 
   const schemaHint = isEn
-    ? `\n\nReturn ONLY a strict JSON object with fields: thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason}).\nRules: If actions is non-empty, status MUST be "continue" (never "done"). Allowed action types: navigate, new_tab, switch_tab, close_tab, read_tabs, click, click_xy, hover, type, select_option, scroll, press_key, wait. When opening a different website, use type="new_tab" with a full https:// URL in value.`
-    : `\n\n请严格仅返回 JSON 对象，字段必须包含：thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason})。\n规则：只要 actions 不为空，status 必须填 "continue"（严禁填 "done"）。可用 action type：navigate, new_tab, switch_tab, close_tab, read_tabs, click, click_xy, hover, type, select_option, scroll, press_key, wait。打开不同网站时优先用 type="new_tab" 且 value 填完整 https:// 网址。`;
+    ? `\n\nReturn ONLY a strict JSON object with fields: thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason}).\nRules: If actions is non-empty, status MUST be "continue" (never "done"). Allowed action types: navigate, new_tab, switch_tab, close_tab, read_tabs, click, click_xy, hover, type, select_option, scroll, media_control, press_key, wait. Use media_control (value e.g. volume:40, volume:+15, volume:-15, mute, unmute, play, pause, seek:+10, seek:-10, speed:1.5) for video controls. When opening a different website, use type="new_tab" with a full https:// URL in value.`
+    : `\n\n请严格仅返回 JSON 对象，字段必须包含：thought(string), status("continue"|"done"|"ask_user"|"need_vision"), message(string), speak_reply(boolean), actions(array of {type, element_id?, x?, y?, value?, submit?, expect, reason})。\n规则：只要 actions 不为空，status 必须填 "continue"（严禁填 "done"）。可用 action type：navigate, new_tab, switch_tab, close_tab, read_tabs, click, click_xy, hover, type, select_option, scroll, media_control, press_key, wait。视频音量/静音/播放暂停/快进快退/倍速请优先用 media_control（value 如 volume:40、volume:+15、volume:-15、mute、unmute、play、pause、seek:+10、seek:-10、speed:1.5）。打开不同网站时优先用 type="new_tab" 且 value 填完整 https:// 网址。`;
 
   const doRequest = async ({ includeImage, includeJsonFormat, includeTemp }) => {
     const userContent =

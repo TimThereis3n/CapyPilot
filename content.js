@@ -8,7 +8,7 @@
 
   const IS_TOP_FRAME = window === window.top;
   if (IS_TOP_FRAME) {
-    ["capy-pilot-island-host", "capy-pilot-cursor-host", "capy-pilot-overlay-root"].forEach((id) => {
+    ["capy-pilot-island-host", "capy-pilot-cursor-host", "capy-pilot-overlay-root", "capy-pilot-media-osd"].forEach((id) => {
       document.querySelectorAll(`#${id}`).forEach((el) => el.remove());
     });
   }
@@ -3601,6 +3601,280 @@
     return { ok: active, mode: winFsOk ? "viewport_window" : "viewport_fill" };
   }
 
+  let mediaOsdHost = null;
+  let mediaOsdEl = null;
+  let mediaOsdIcon = null;
+  let mediaOsdText = null;
+  let mediaOsdTimer = null;
+
+  const MEDIA_OSD_ICONS = {
+    vol: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
+    mute: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
+    play: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
+    pause: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+    seek: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`,
+    speed: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`
+  };
+
+  function showMediaOsd(iconKey, text) {
+    if (!IS_TOP_FRAME) return;
+    if (!mediaOsdHost || !mediaOsdHost.isConnected || !mediaOsdEl) {
+      mediaOsdHost = document.createElement("div");
+      mediaOsdHost.id = "capy-pilot-media-osd";
+      Object.assign(mediaOsdHost.style, {
+        position: "fixed",
+        left: "50%",
+        bottom: "82px",
+        transform: "translateX(-50%)",
+        pointerEvents: "none",
+        zIndex: "2147483647"
+      });
+      const sh = mediaOsdHost.attachShadow({ mode: "open" });
+      sh.innerHTML = `
+        <style>
+          .osd {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            background: rgba(26, 18, 12, 0.8);
+            border: 1.5px solid rgba(255, 246, 232, 0.24);
+            color: #FFF6E8;
+            font: 700 13px/1 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+            backdrop-filter: blur(8px);
+            opacity: 0;
+            transform: translateY(6px) scale(0.95);
+            transition: opacity 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+            white-space: nowrap;
+          }
+          .osd.show {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+          .ico {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: #F4C08A;
+          }
+        </style>
+        <div class="osd" id="osdPill">
+          <span class="ico" id="osdIcon"></span>
+          <span id="osdText"></span>
+        </div>
+      `;
+      mediaOsdEl = sh.getElementById("osdPill");
+      mediaOsdIcon = sh.getElementById("osdIcon");
+      mediaOsdText = sh.getElementById("osdText");
+      (document.documentElement || document.body).appendChild(mediaOsdHost);
+    }
+    if (mediaOsdTimer) {
+      clearTimeout(mediaOsdTimer);
+      mediaOsdTimer = null;
+    }
+    mediaOsdIcon.innerHTML = MEDIA_OSD_ICONS[iconKey] || MEDIA_OSD_ICONS.vol;
+    mediaOsdText.textContent = String(text || "");
+    mediaOsdEl.classList.add("show");
+    mediaOsdTimer = setTimeout(() => {
+      mediaOsdTimer = null;
+      if (mediaOsdEl) mediaOsdEl.classList.remove("show");
+    }, 900);
+  }
+
+  function findMainVideoElement() {
+    const videos = Array.from(document.querySelectorAll("video"));
+    if (videos.length === 0) return null;
+    const scored = videos.map((v) => {
+      const r = v.getBoundingClientRect();
+      const area = Math.max(0, r.width) * Math.max(0, r.height);
+      const playingBonus = !v.paused && !v.ended && v.readyState >= 2 ? 1e9 : 0;
+      const fsBonus = v.closest("[data-capy-fs='1']") ? 2e9 : 0;
+      return { v, score: fsBonus + playingBonus + area };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0]?.v || null;
+  }
+
+  function formatSecBrief(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  async function executeMediaControl(rawValue, isEn) {
+    const video = findMainVideoElement();
+    if (!video) {
+      return {
+        executed: false,
+        cursorPos: CapyCursor.getNormalizedPos(),
+        error: isEn ? "No video element found on this page" : "当前页面未找到可控制的视频播放器"
+      };
+    }
+
+    const raw = String(rawValue || "").trim().toLowerCase();
+    const compact = raw.replace(/\s+/g, "");
+    let iconKey = "vol";
+    let osdLabel = "";
+    let summary = "";
+
+    const buildState = () => ({
+      volume: Math.round((video.muted ? 0 : video.volume) * 100),
+      rawVolume: Math.round(video.volume * 100),
+      muted: Boolean(video.muted),
+      paused: Boolean(video.paused),
+      playbackRate: Number((video.playbackRate || 1).toFixed(2)),
+      currentTime: Math.round(video.currentTime || 0),
+      duration: Number.isFinite(video.duration) ? Math.round(video.duration) : 0
+    });
+
+    const clampVol = (v) => Math.max(0, Math.min(1, v));
+
+    if (/^(mute|静音)$/.test(compact)) {
+      video.muted = true;
+      iconKey = "mute";
+      osdLabel = isEn ? "Muted" : "已静音";
+      summary = isEn ? "Video muted" : "视频已静音";
+    } else if (/^(unmute|取消静音|解除静音|开启声音)$/.test(compact)) {
+      video.muted = false;
+      if (video.volume < 0.05) video.volume = 0.5;
+      const pct = Math.round(video.volume * 100);
+      iconKey = "vol";
+      osdLabel = isEn ? `Vol ${pct}%` : `音量 ${pct}%`;
+      summary = isEn ? `Unmuted (volume ${pct}%)` : `已取消静音（音量 ${pct}%）`;
+    } else if (/^(toggle_mute|togglemute|静音切换)$/.test(compact)) {
+      video.muted = !video.muted;
+      const pct = Math.round(video.volume * 100);
+      iconKey = video.muted ? "mute" : "vol";
+      osdLabel = video.muted ? (isEn ? "Muted" : "已静音") : isEn ? `Vol ${pct}%` : `音量 ${pct}%`;
+      summary = osdLabel;
+    } else if (/^(pause|暂停)$/.test(compact)) {
+      video.pause();
+      iconKey = "pause";
+      osdLabel = isEn ? "Paused" : "已暂停";
+      summary = isEn ? "Video paused" : "视频已暂停";
+    } else if (/^(play|播放|继续播放)$/.test(compact)) {
+      try {
+        await video.play();
+      } catch (_) {}
+      iconKey = video.paused ? "pause" : "play";
+      osdLabel = video.paused ? (isEn ? "Play blocked" : "播放被拦截") : isEn ? "Playing" : "继续播放";
+      if (video.paused) {
+        return {
+          executed: false,
+          ...buildState(),
+          cursorPos: CapyCursor.getNormalizedPos(),
+          error: isEn ? "Browser blocked autoplay; click the video once" : "浏览器拦截了自动播放，请先轻点一下视频"
+        };
+      }
+      summary = isEn ? "Video playing" : "视频已继续播放";
+    } else if (/^(toggle_play|toggleplay|play_pause|播放暂停)$/.test(compact)) {
+      if (video.paused) {
+        try {
+          await video.play();
+        } catch (_) {}
+        iconKey = "play";
+        osdLabel = isEn ? "Playing" : "继续播放";
+        summary = isEn ? "Video playing" : "视频已继续播放";
+      } else {
+        video.pause();
+        iconKey = "pause";
+        osdLabel = isEn ? "Paused" : "已暂停";
+        summary = isEn ? "Video paused" : "视频已暂停";
+      }
+    } else if (/^(volume_up|vol_up|louder|up|调高|大声|大一点|增加音量)$/.test(compact)) {
+      video.muted = false;
+      video.volume = clampVol(video.volume + 0.15);
+      const pct = Math.round(video.volume * 100);
+      iconKey = "vol";
+      osdLabel = isEn ? `Vol ${pct}%` : `音量 ${pct}%`;
+      summary = isEn ? `Volume increased to ${pct}%` : `音量已调高至 ${pct}%`;
+    } else if (/^(volume_down|vol_down|quieter|down|调低|小声|小一点|降低音量)$/.test(compact)) {
+      video.muted = false;
+      video.volume = clampVol(video.volume - 0.15);
+      const pct = Math.round(video.volume * 100);
+      iconKey = pct === 0 ? "mute" : "vol";
+      osdLabel = pct === 0 ? (isEn ? "Muted" : "已静音") : isEn ? `Vol ${pct}%` : `音量 ${pct}%`;
+      summary = isEn ? `Volume decreased to ${pct}%` : `音量已调低至 ${pct}%`;
+    } else if (/^(volume|vol):?([+-]?\d+(?:\.\d+)?)%?$/.test(compact) || /^(\d+(?:\.\d+)?)%$/.test(compact)) {
+      const m = compact.match(/^(?:volume|vol):?([+-]?\d+(?:\.\d+)?)%?$/);
+      const numStr = m ? m[1] : compact.replace("%", "");
+      const num = parseFloat(numStr);
+      const isRelative = /^[+-]/.test(numStr);
+      if (!Number.isFinite(num)) {
+        return {
+          executed: false,
+          ...buildState(),
+          cursorPos: CapyCursor.getNormalizedPos(),
+          error: isEn ? `Invalid volume value: ${rawValue}` : `无效音量参数：${rawValue}`
+        };
+      }
+      if (isRelative) {
+        const delta = Math.abs(num) > 1 ? num / 100 : num;
+        video.muted = false;
+        video.volume = clampVol(video.volume + delta);
+      } else {
+        const targetVol = num > 1 || /%/.test(compact) ? num / 100 : num;
+        video.volume = clampVol(targetVol);
+        video.muted = video.volume === 0;
+      }
+      const pct = Math.round(video.volume * 100);
+      iconKey = video.muted || pct === 0 ? "mute" : "vol";
+      osdLabel = video.muted || pct === 0 ? (isEn ? "Muted" : "已静音") : isEn ? `Vol ${pct}%` : `音量 ${pct}%`;
+      summary = isEn ? `Volume set to ${pct}%` : `音量已调至 ${pct}%`;
+    } else if (/^(forward|快进)$/.test(compact)) {
+      const maxT = Number.isFinite(video.duration) ? video.duration : Infinity;
+      video.currentTime = Math.max(0, Math.min(maxT, (video.currentTime || 0) + 10));
+      iconKey = "seek";
+      osdLabel = `+10s · ${formatSecBrief(video.currentTime)}`;
+      summary = isEn ? `Skipped forward 10s (${formatSecBrief(video.currentTime)})` : `已快进 10 秒（${formatSecBrief(video.currentTime)}）`;
+    } else if (/^(rewind|back|backward|快退|后退)$/.test(compact)) {
+      video.currentTime = Math.max(0, (video.currentTime || 0) - 10);
+      iconKey = "seek";
+      osdLabel = `-10s · ${formatSecBrief(video.currentTime)}`;
+      summary = isEn ? `Rewound 10s (${formatSecBrief(video.currentTime)})` : `已快退 10 秒（${formatSecBrief(video.currentTime)}）`;
+    } else if (/^seek:([+-]?\d+(?:\.\d+)?)s?$/.test(compact)) {
+      const m = compact.match(/^seek:([+-]?\d+(?:\.\d+)?)s?$/);
+      const secStr = m[1];
+      const val = parseFloat(secStr);
+      const isRel = /^[+-]/.test(secStr);
+      const maxT = Number.isFinite(video.duration) ? video.duration : Infinity;
+      video.currentTime = Math.max(0, Math.min(maxT, isRel ? (video.currentTime || 0) + val : val));
+      iconKey = "seek";
+      osdLabel = isRel
+        ? `${val >= 0 ? "+" : ""}${Math.round(val)}s · ${formatSecBrief(video.currentTime)}`
+        : formatSecBrief(video.currentTime);
+      summary = isEn ? `Seeked to ${formatSecBrief(video.currentTime)}` : `进度已跳转至 ${formatSecBrief(video.currentTime)}`;
+    } else if (/^(?:speed|rate):?([+-]?\d+(?:\.\d+)?)x?$/.test(compact)) {
+      const m = compact.match(/^(?:speed|rate):?([+-]?\d+(?:\.\d+)?)x?$/);
+      const rateStr = m[1];
+      const val = parseFloat(rateStr);
+      const isRel = /^[+-]/.test(rateStr);
+      const nextRate = Math.max(0.25, Math.min(4, isRel ? (video.playbackRate || 1) + val : val));
+      video.playbackRate = Number(nextRate.toFixed(2));
+      iconKey = "speed";
+      osdLabel = `${video.playbackRate}x`;
+      summary = isEn ? `Playback speed set to ${video.playbackRate}x` : `播放倍速已调至 ${video.playbackRate}x`;
+    } else {
+      return {
+        executed: false,
+        ...buildState(),
+        cursorPos: CapyCursor.getNormalizedPos(),
+        error: isEn ? `Unsupported media_control command: ${rawValue}` : `不支持的媒体控制指令：${rawValue}`
+      };
+    }
+
+    showMediaOsd(iconKey, osdLabel);
+    return {
+      executed: true,
+      ...buildState(),
+      cursorPos: CapyCursor.getNormalizedPos(),
+      summary
+    };
+  }
+
   let activeLang = "zh";
 
   function isLikelySearchInput(el) {
@@ -3705,13 +3979,54 @@
       };
     }
 
+    if (type === "media_control") {
+      return await executeMediaControl(action.value || "", isEn);
+    }
+
     if (type === "press_key") {
       const key = action.value || "Enter";
-      const target = document.activeElement || document.body;
+      const activeEl = document.activeElement;
+      const isEditing =
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.tagName === "SELECT" ||
+          activeEl.isContentEditable);
+      const isMediaKey = /^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight| |Space|m|M|k|K|j|J|l|L)$/.test(key);
+      const playerTarget = isMediaKey && !isEditing ? findMainVideoContainer() : null;
+      const target = playerTarget || activeEl || document.body;
       const win = getElWindow(target);
       const KeyEvt = win.KeyboardEvent || KeyboardEvent;
-      CapyCursor.showKeyCap(key === " " ? "Space" : key, 720);
-      if (key === "Escape" && document.querySelector("[data-capy-fs='1']")) {
+      const normalizedKey = key === "Space" ? " " : key;
+      const keyMetaMap = {
+        ArrowUp: { code: "ArrowUp", keyCode: 38 },
+        ArrowDown: { code: "ArrowDown", keyCode: 40 },
+        ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+        ArrowRight: { code: "ArrowRight", keyCode: 39 },
+        " ": { code: "Space", keyCode: 32 },
+        Enter: { code: "Enter", keyCode: 13 },
+        Escape: { code: "Escape", keyCode: 27 },
+        f: { code: "KeyF", keyCode: 70 },
+        F: { code: "KeyF", keyCode: 70 },
+        m: { code: "KeyM", keyCode: 77 },
+        M: { code: "KeyM", keyCode: 77 },
+        k: { code: "KeyK", keyCode: 75 },
+        K: { code: "KeyK", keyCode: 75 },
+        j: { code: "KeyJ", keyCode: 74 },
+        J: { code: "KeyJ", keyCode: 74 },
+        l: { code: "KeyL", keyCode: 76 },
+        L: { code: "KeyL", keyCode: 76 }
+      };
+      const meta = keyMetaMap[normalizedKey] || {};
+      const keyInit = {
+        key: normalizedKey,
+        ...(meta.code ? { code: meta.code } : {}),
+        ...(meta.keyCode ? { keyCode: meta.keyCode, which: meta.keyCode } : {}),
+        bubbles: true,
+        cancelable: true
+      };
+      CapyCursor.showKeyCap(normalizedKey === " " ? "Space" : key, 720);
+      if (normalizedKey === "Escape" && document.querySelector("[data-capy-fs='1']")) {
         await exitViewportFullscreen({ restoreWindow: true });
         return {
           executed: true,
@@ -3720,10 +4035,15 @@
           summary: isEn ? "Exited fullscreen" : "已退出全屏"
         };
       }
-      target.dispatchEvent(new KeyEvt("keydown", { key, bubbles: true, cancelable: true }));
-      target.dispatchEvent(new KeyEvt("keypress", { key, bubbles: true, cancelable: true }));
-      target.dispatchEvent(new KeyEvt("keyup", { key, bubbles: true, cancelable: true }));
-      if (key === "Enter" && target.form) {
+      if (playerTarget && typeof playerTarget.focus === "function") {
+        try {
+          playerTarget.focus({ preventScroll: true });
+        } catch (_) {}
+      }
+      target.dispatchEvent(new KeyEvt("keydown", keyInit));
+      target.dispatchEvent(new KeyEvt("keypress", keyInit));
+      target.dispatchEvent(new KeyEvt("keyup", keyInit));
+      if (normalizedKey === "Enter" && target.form) {
         target.form.requestSubmit?.();
       }
       if (/^f$/i.test(key) && findMainVideoContainer()) {
